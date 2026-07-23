@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>{{if .IsNew}}新建{{else}}编辑{{end}}代理 · mail-cloud</title>
+  <link rel="icon" href="/static/favicon.ico" type="image/x-icon">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/theme.js"></script>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-icon">✉</div>
+      <a href="/inbox">mail-cloud</a>
+    </div>
+    <nav>
+      <a href="/accounts"><span class="nav-icon">◎</span>账号</a>
+      <a href="/inbox"><span class="nav-icon">✉</span>收件箱</a>
+      <a href="/events"><span class="nav-icon">◷</span>日志</a>
+    </nav>
+  </aside>
+  <div class="main">
+    <div class="topbar">
+      <h1>{{if .IsNew}}新建 SOCKS5 代理{{else}}编辑代理{{end}}</h1>
+      {{template "appActions" "settings"}}
+    </div>
+    <div class="content narrow">
+      <a class="back" href="/settings">← 返回设置</a>
+      {{if .Error}}<div class="alert">{{.Error}}</div>{{end}}
+      <form method="post" class="form">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <div class="form-grid">
+          <label>名称<input name="name" value="{{.Proxy.Name}}" required placeholder="例如 香港-1"></label>
+          <label>主机<input name="host" value="{{.Proxy.Host}}" required placeholder="1.2.3.4 或 proxy.example.com"></label>
+          <label>端口<input name="port" type="number" value="{{.Proxy.Port}}" required min="1" max="65535"></label>
+          <label>用户名（可选）<input name="auth_user" value="{{.Proxy.AuthUser}}" autocomplete="off"></label>
+          <label class="span-2">密码（可选）<input type="password" name="password" placeholder="{{if .IsNew}}可选{{else}}留空则不修改{{end}}" autocomplete="new-password"></label>
+        </div>
+        <div style="display:flex;gap:0.75rem;margin-top:1rem">
+          <button type="submit">保存</button>
+          <a class="btn secondary" href="/settings">取消</a>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+</body>
+</html>

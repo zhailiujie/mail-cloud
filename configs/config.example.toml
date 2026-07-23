@@ -1,0 +1,17 @@
+# mail-cloud 配置文件
+# 复制为 data 目录旁的 config.toml，或通过 -config 指定路径
+
+# HTTP 监听地址（可改为 0.0.0.0:8088 监听所有网卡）
+listen = "127.0.0.1:8088"
+
+# 数据目录：存放 data.db、master.key、instance.lock
+data_dir = "./data"
+
+# 日志级别：debug | info | warn | error
+log_level = "info"
+
+# 主密钥来源：file（默认，data_dir/master.key）| env（读 MAIL_CLOUD_MASTER_KEY）
+master_key_source = "file"
+
+# Microsoft OAuth2 应用客户端 ID；不用 OAuth2 时留空
+microsoft_client_id = ""

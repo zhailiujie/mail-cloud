@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>收件箱 · mail-cloud</title>
+  <link rel="icon" href="/static/favicon.ico" type="image/x-icon">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/theme.js"></script>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-icon">✉</div>
+      <a href="/inbox">mail-cloud</a>
+    </div>
+    <nav>
+      <a href="/accounts"><span class="nav-icon">◎</span>账号</a>
+      <a href="/inbox" class="active"><span class="nav-icon">✉</span>收件箱</a>
+      <a href="/events"><span class="nav-icon">◷</span>日志</a>
+    </nav>
+  </aside>
+  <div class="main">
+    <div class="topbar">
+      <h1>收件箱</h1>
+      {{template "appActions" ""}}
+    </div>
+    <div class="content">
+      {{if .Flash}}<div class="flash">{{.Flash}}</div>{{end}}
+      <div class="page-toolbar">
+        <form method="get" action="/inbox" class="filters">
+          <select name="account" onchange="this.form.submit()">
+            <option value="0">全部账号</option>
+            {{range .Accounts}}
+            <option value="{{.ID}}" {{if eq $.AccountID .ID}}selected{{end}}>{{.Email}}</option>
+            {{end}}
+          </select>
+          <label class="check"><input type="checkbox" name="otp" value="1" {{if .OnlyOTP}}checked{{end}} onchange="this.form.submit()"> 仅有验证码</label>
+        </form>
+        <form method="post" action="/inbox/refresh" class="inline">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <input type="hidden" name="account" value="{{.AccountID}}">
+          <button type="submit">↻ 刷新邮件</button>
+        </form>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>时间</th><th>账号</th><th>发件人</th><th>主题</th><th>验证码</th></tr>
+          </thead>
+          <tbody>
+          {{range .Messages}}
+            <tr>
+              <td class="muted">{{.ReceivedAt}}</td>
+              <td>{{.AccountEmail}}</td>
+              <td>{{.FromAddr}}</td>
+              <td><a href="/inbox/view?id={{.ID}}">{{if .Subject}}{{.Subject}}{{else}}(无主题){{end}}</a></td>
+              <td class="otp">{{joinOTPs .OTPs}}</td>
+            </tr>
+          {{else}}
+            <tr><td colspan="5" class="muted" style="text-align:center;padding:2.5rem">暂无邮件。添加账号后点「刷新邮件」。</td></tr>
+          {{end}}
+          </tbody>
+        </table>
+      </div>
+      {{if or .HasPrev .HasNext}}
+      <div style="display:flex;gap:0.75rem;margin-top:1rem;align-items:center">
+        {{if .HasPrev}}<a class="btn secondary" href="?account={{.AccountID}}&otp={{if .OnlyOTP}}1{{end}}&page={{add .Page -1}}">← 上一页</a>{{end}}
+        <span class="muted">第 {{.Page}} 页</span>
+        {{if .HasNext}}<a class="btn secondary" href="?account={{.AccountID}}&otp={{if .OnlyOTP}}1{{end}}&page={{add .Page 1}}">下一页 →</a>{{end}}
+      </div>
+      {{end}}
+    </div>
+  </div>
+</div>
+</body>
+</html>

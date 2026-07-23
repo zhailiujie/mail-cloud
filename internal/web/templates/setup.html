@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>首次设置 · mail-cloud</title>
+  <link rel="icon" href="/static/favicon.ico" type="image/x-icon">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/theme.js"></script>
+</head>
+<body>
+<div class="auth-actions">
+  {{template "themeButton" .}}
+</div>
+<div class="auth-wrap">
+  <div class="auth-card">
+    <div class="auth-logo">
+      <div class="auth-logo-icon">✉</div>
+      <span class="auth-logo-text">mail-cloud</span>
+    </div>
+    <h1>首次设置</h1>
+    <p class="sub">设置管理员密码以保护本机控制台。</p>
+    {{if .Error}}<div class="alert">{{.Error}}</div>{{end}}
+    <form method="post" action="/setup" class="form">
+      <label>管理员密码<input type="password" name="password" required minlength="6" placeholder="至少 6 位"></label>
+      <label>确认密码<input type="password" name="password2" required minlength="6" placeholder="再次输入密码"></label>
+      <button type="submit">完成并继续</button>
+    </form>
+  </div>
+</div>
+</body>
+</html>

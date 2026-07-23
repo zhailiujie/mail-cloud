@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>邮件 · mail-cloud</title>
+  <link rel="icon" href="/static/favicon.ico" type="image/x-icon">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/theme.js"></script>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-icon">✉</div>
+      <a href="/inbox">mail-cloud</a>
+    </div>
+    <nav>
+      <a href="/accounts"><span class="nav-icon">◎</span>账号</a>
+      <a href="/inbox" class="active"><span class="nav-icon">✉</span>收件箱</a>
+      <a href="/events"><span class="nav-icon">◷</span>日志</a>
+    </nav>
+  </aside>
+  <div class="main">
+    <div class="topbar">
+      <h1>{{if .Message.Subject}}{{.Message.Subject}}{{else}}(无主题){{end}}</h1>
+      {{template "appActions" ""}}
+    </div>
+    <div class="content narrow">
+      <div class="page-toolbar">
+        <a class="back" href="/inbox">← 返回收件箱</a>
+        <form method="post" action="/inbox/delete" class="inline" onsubmit="return confirm('确认删除这封邮件？')">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <input type="hidden" name="id" value="{{.Message.ID}}">
+          <button type="submit" class="danger sm">删除</button>
+        </form>
+      </div>
+      {{if .Message.ParseError}}<div class="alert">解析部分异常</div>{{end}}
+      {{if .Message.BodyTruncated}}<div class="alert">正文已截断</div>{{end}}
+      {{if .Message.OTPs}}
+      <div class="panel" style="margin-bottom:1.25rem">
+        <h2>验证码</h2>
+        <div class="otp-box">
+          {{range .Message.OTPs}}
+            <span class="otp-code">{{.Value}}</span>
+          {{end}}
+        </div>
+      </div>
+      {{end}}
+      <div class="panel" style="margin-bottom:1.25rem">
+        <div class="meta">
+          <div class="meta-row"><span class="meta-label">账号</span><span>{{.Message.AccountEmail}}</span></div>
+          <div class="meta-row"><span class="meta-label">发件人</span><span>{{.Message.FromAddr}}</span></div>
+          <div class="meta-row"><span class="meta-label">收件人</span><span>{{.Message.ToAddrs}}</span></div>
+          <div class="meta-row"><span class="meta-label">时间</span><span class="muted">{{.Message.ReceivedAt}}</span></div>
+        </div>
+      </div>
+      {{if .HasHTML}}
+      <div class="body-tabs">
+        <button type="button" class="body-tab active" data-view="html" onclick="switchBody('html')">邮件视图</button>
+        <button type="button" class="body-tab" data-view="text" onclick="switchBody('text')">纯文本</button>
+        <label class="body-remote"><input type="checkbox" id="loadRemote" onchange="toggleRemote(this.checked)"> 加载远程图片</label>
+      </div>
+      <div id="bodyHtml" class="body-frame-wrap">
+        <iframe id="bodyFrame" class="body-frame" sandbox="allow-same-origin"
+          referrerpolicy="no-referrer" src="/inbox/raw?id={{.Message.ID}}"></iframe>
+      </div>
+      <pre id="bodyText" class="body-pre" style="display:none">{{.Message.Body}}</pre>
+      <script>
+        var msgID = {{.Message.ID}};
+        function switchBody(view) {
+          var htmlEl = document.getElementById('bodyHtml');
+          var textEl = document.getElementById('bodyText');
+          var tabs = document.querySelectorAll('.body-tab');
+          tabs.forEach(function(t){ t.classList.toggle('active', t.dataset.view === view); });
+          htmlEl.style.display = view === 'html' ? '' : 'none';
+          textEl.style.display = view === 'text' ? '' : 'none';
+        }
+        function toggleRemote(on) {
+          var f = document.getElementById('bodyFrame');
+          f.src = '/inbox/raw?id=' + msgID + (on ? '&remote=1' : '');
+        }
+        // Auto-size the iframe to its content height.
+        (function(){
+          var f = document.getElementById('bodyFrame');
+          function resize(){
+            try {
+              var d = f.contentDocument || f.contentWindow.document;
+              if (d && d.body) { f.style.height = (d.body.scrollHeight + 24) + 'px'; }
+            } catch(e){}
+          }
+          f.addEventListener('load', function(){ resize(); setTimeout(resize, 200); });
+        })();
+      </script>
+      {{else}}
+      <pre class="body-pre">{{.Message.Body}}</pre>
+      {{end}}
+    </div>
+  </div>
+</div>
+</body>
+</html>

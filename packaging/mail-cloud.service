@@ -1,0 +1,19 @@
+[Unit]
+Description=mail-cloud lightweight mail receiver
+After=network.target
+
+[Service]
+Type=simple
+User=mailcloud
+Group=mailcloud
+WorkingDirectory=/var/lib/mail-cloud
+ExecStart=/usr/local/bin/mail-cloud -config /etc/mail-cloud/config.toml
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/mail-cloud /var/log/mail-cloud
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{if .IsNew}}添加{{else}}编辑{{end}}账号 · mail-cloud</title>
+  <link rel="icon" href="/static/favicon.ico" type="image/x-icon">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/theme.js"></script>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-icon">✉</div>
+      <a href="/inbox">mail-cloud</a>
+    </div>
+    <nav>
+      <a href="/accounts" class="active"><span class="nav-icon">◎</span>账号</a>
+      <a href="/inbox"><span class="nav-icon">✉</span>收件箱</a>
+      <a href="/events"><span class="nav-icon">◷</span>日志</a>
+    </nav>
+  </aside>
+  <main class="main">
+    <div class="topbar">
+      <h1>{{if .IsNew}}添加账号{{else}}编辑账号{{end}}</h1>
+      {{template "appActions" ""}}
+    </div>
+    <div class="content account-form-page">
+      <a class="back" href="/accounts">← 返回账号列表</a>
+      {{if .Error}}<div class="alert" role="alert">{{.Error}}</div>{{end}}
+
+      <form method="post" class="form account-setup" id="account-form">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <input type="hidden" name="oauth_state" id="oauth_state">
+
+        <div class="account-form-section">
+          <div class="section-heading">
+            <h2>邮箱账号</h2>
+            <span>必填</span>
+          </div>
+          <div class="form-grid">
+            <label>邮箱类型
+              <select name="provider" id="provider" required>
+                <option value="">请选择邮箱类型</option>
+                {{range .Presets}}
+                <option value="{{.ID}}"
+                  {{if eq $.Account.Provider .ID}}selected{{end}}
+                  data-name="{{.Name}}"
+                  data-available="{{.Available}}"
+                  data-unavailable-reason="{{.UnavailableReason}}"
+                  data-auth-options="{{join .AuthOptions ","}}"
+                  data-default-auth="{{.AuthType}}"
+                  data-credential-label="{{.CredentialLabel}}"
+                  data-credential-hint="{{.CredentialHint}}"
+                  data-requires-imap="{{.RequiresIMAPHost}}"
+                  data-imap-host="{{.IMAPHost}}"
+                  data-imap-port="{{.IMAPPort}}"
+                  data-imap-tls="{{.IMAPTLSMode}}">{{.Name}}{{if not .Available}}（暂不可用）{{end}}</option>
+                {{end}}
+              </select>
+            </label>
+            <label>邮箱地址
+              <input name="email" id="email" type="email" value="{{.Account.Email}}" required autocomplete="username" placeholder="name@example.com">
+            </label>
+          </div>
+
+          <div id="provider-unavailable" class="alert compact" role="alert" hidden></div>
+
+          <div class="credential-row">
+            <label id="credential-field"><span id="credential-label">密码或授权码</span>
+              <input type="password" name="secret" id="secret" {{if .IsNew}}required{{end}} autocomplete="new-password" placeholder="{{if .IsNew}}请输入凭据{{else}}留空则不修改{{end}}">
+            </label>
+            <label id="auth-field">认证方式
+              <select name="auth_type" id="auth_type">
+                <option value="password" {{if eq .Account.AuthType "password"}}selected{{end}}>邮箱密码</option>
+                <option value="app_password" {{if eq .Account.AuthType "app_password"}}selected{{end}}>应用密码 / 授权码</option>
+                <option value="oauth2" {{if eq .Account.AuthType "oauth2"}}selected{{end}}>OAuth2</option>
+              </select>
+            </label>
+          </div>
+          <p class="field-help" id="credential-hint">选择邮箱类型后显示凭据说明。</p>
+          <div id="microsoft-oauth" class="oauth-panel" hidden>
+            <button type="button" id="oauth-start">开始 Microsoft 授权</button>
+            <span id="oauth-status" class="field-help">点击后按提示在 Microsoft 页面完成登录。</span>
+            <div id="oauth-details" hidden>
+              <p>授权地址：<a id="oauth-link" href="#" target="_blank" rel="noopener">打开 Microsoft 授权页面</a></p>
+              <p>设备代码：<code id="oauth-code"></code></p>
+            </div>
+          </div>
+        </div>
+
+        <details class="account-advanced" id="advanced-settings" {{if eq .Account.Provider "generic"}}open{{end}}>
+          <summary>
+            <span>高级设置</span>
+            <small>IMAP、代理和显示名称</small>
+          </summary>
+          <div class="advanced-content">
+            <label>显示名称
+              <input name="display_name" value="{{.Account.DisplayName}}" maxlength="100" placeholder="可选">
+            </label>
+
+            <div class="advanced-block">
+              <div class="section-heading">
+                <h2>IMAP 接收参数</h2>
+                <span id="imap-mode-label">自动配置</span>
+              </div>
+              <p class="field-help" id="imap-hint">已知邮箱类型使用内置参数；通用 IMAP 必须填写。</p>
+              <div class="connection-grid">
+                <label class="host-field">IMAP 主机
+                  <input name="imap_host" id="imap_host" value="{{.Account.IMAPHost}}" placeholder="imap.example.com">
+                </label>
+                <label>端口
+                  <input name="imap_port" id="imap_port" type="number" min="1" max="65535" value="{{if gt .Account.IMAPPort 0}}{{.Account.IMAPPort}}{{end}}" placeholder="993">
+                </label>
+                <label>加密方式
+                  <select name="imap_tls_mode" id="imap_tls_mode">
+                    <option value="ssl" {{if eq .Account.IMAPTLSMode "ssl"}}selected{{end}}>SSL/TLS</option>
+                    <option value="starttls" {{if eq .Account.IMAPTLSMode "starttls"}}selected{{end}}>STARTTLS</option>
+                    <option value="plain" {{if eq .Account.IMAPTLSMode "plain"}}selected{{end}}>明文（不推荐）</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+
+            <div class="advanced-block">
+              <div class="section-heading"><h2>网络代理</h2><span>可选</span></div>
+              <div class="form-grid">
+                <label>代理策略
+                  <select name="proxy_mode" id="proxy_mode">
+                    <option value="inherit" {{if eq .Account.ProxyMode "inherit"}}selected{{end}}>继承全局设置</option>
+                    <option value="profile" {{if eq .Account.ProxyMode "profile"}}selected{{end}}>指定代理档案</option>
+                    <option value="direct" {{if eq .Account.ProxyMode "direct"}}selected{{end}}>强制直连</option>
+                  </select>
+                </label>
+                <label id="proxy-profile-field">代理档案
+                  <select name="proxy_profile_id" id="proxy_profile_id">
+                    <option value="0">请选择代理档案</option>
+                    {{range .Proxies}}
+                    <option value="{{.ID}}" {{if and $.Account.ProxyProfileID.Valid (eq $.Account.ProxyProfileID.Int64 .ID)}}selected{{end}}>{{.Name}} ({{.Host}}:{{.Port}})</option>
+                    {{end}}
+                  </select>
+                </label>
+              </div>
+              <p class="field-help">代理档案在<a href="/settings#socks5">设置</a>中管理。</p>
+            </div>
+          </div>
+        </details>
+
+        <label class="check account-enable">
+          <input type="checkbox" name="enabled" value="1" {{if .Account.Enabled}}checked{{end}}>
+          <span><strong>启用账号</strong><small>保存后立即拉取一次邮件</small></span>
+        </label>
+
+        <div class="form-actions">
+          <button type="submit" name="submit_action" value="test">保存并测试连接</button>
+          <button type="submit" name="submit_action" value="save" class="secondary">仅保存</button>
+          <a class="btn secondary" href="/accounts">取消</a>
+        </div>
+      </form>
+    </div>
+  </main>
+</div>
+
+<script>
+(function () {
+  var isNew = {{if .IsNew}}true{{else}}false{{end}};
+  var provider = document.getElementById('provider');
+  var email = document.getElementById('email');
+  var auth = document.getElementById('auth_type');
+  var authField = document.getElementById('auth-field');
+  var secret = document.getElementById('secret');
+  var secretField = document.getElementById('credential-field');
+  var credentialLabel = document.getElementById('credential-label');
+  var credentialHint = document.getElementById('credential-hint');
+  var unavailable = document.getElementById('provider-unavailable');
+  var advanced = document.getElementById('advanced-settings');
+  var imapHost = document.getElementById('imap_host');
+  var imapPort = document.getElementById('imap_port');
+  var imapTLS = document.getElementById('imap_tls_mode');
+  var imapModeLabel = document.getElementById('imap-mode-label');
+  var proxyMode = document.getElementById('proxy_mode');
+  var proxyProfileField = document.getElementById('proxy-profile-field');
+  var submitButtons = document.querySelectorAll('button[name="submit_action"]');
+  var oauthPanel = document.getElementById('microsoft-oauth');
+  var oauthStart = document.getElementById('oauth-start');
+  var oauthStatus = document.getElementById('oauth-status');
+  var oauthDetails = document.getElementById('oauth-details');
+  var oauthLink = document.getElementById('oauth-link');
+  var oauthCode = document.getElementById('oauth-code');
+  var oauthState = document.getElementById('oauth_state');
+  var hasOAuthCredential = {{if .HasOAuthCredential}}true{{else}}false{{end}};
+  var pollTimer = null;
+  var providerTouched = provider.value !== '';
+
+  function selectedPreset() {
+    return provider.options[provider.selectedIndex];
+  }
+
+  function setProvider(updateConnection) {
+    var option = selectedPreset();
+    var selected = option && option.value !== '';
+    var available = selected && option.dataset.available === 'true';
+    var allowed = selected ? (option.dataset.authOptions || '').split(',').filter(Boolean) : [];
+
+    Array.prototype.forEach.call(auth.options, function (item) {
+      item.hidden = allowed.length > 0 && allowed.indexOf(item.value) === -1;
+      item.disabled = item.hidden;
+    });
+    if (selected && allowed.indexOf(auth.value) === -1) {
+      auth.value = option.dataset.defaultAuth || '';
+    }
+
+    authField.hidden = allowed.length <= 1;
+    secretField.hidden = selected && auth.value === 'oauth2';
+    credentialLabel.textContent = selected ? option.dataset.credentialLabel : '密码或授权码';
+    credentialHint.textContent = selected ? option.dataset.credentialHint : '选择邮箱类型后显示凭据说明。';
+    secret.required = isNew && available && auth.value !== 'oauth2';
+    var isMicrosoft = selected && (option.value === 'microsoft' || option.value === 'hotmail');
+    var oauthSelected = isMicrosoft && auth.value === 'oauth2';
+    oauthPanel.hidden = !oauthSelected;
+    if (oauthSelected) {
+      secret.required = false;
+      if (hasOAuthCredential && !oauthState.value) oauthStatus.textContent = '已有 OAuth2 凭据，可直接保存或测试。';
+    }
+
+    unavailable.hidden = !selected || available;
+    unavailable.textContent = selected && !available ? option.dataset.unavailableReason : '';
+    Array.prototype.forEach.call(submitButtons, function (button) {
+      button.disabled = !selected || !available || (oauthSelected && !hasOAuthCredential && !oauthState.value);
+    });
+
+    var requiresIMAP = selected && option.dataset.requiresImap === 'true';
+    imapModeLabel.textContent = requiresIMAP ? '必填' : '自动配置';
+    imapHost.required = requiresIMAP;
+    imapPort.required = requiresIMAP;
+    if (updateConnection && selected) {
+      imapHost.value = option.dataset.imapHost || '';
+      imapPort.value = option.dataset.imapPort || '993';
+      imapTLS.value = option.dataset.imapTls || 'ssl';
+      advanced.open = requiresIMAP;
+    } else if (requiresIMAP) {
+      advanced.open = true;
+    }
+  }
+
+  function updateProxy() {
+    proxyProfileField.hidden = proxyMode.value !== 'profile';
+  }
+
+  function detectProvider(value) {
+    var domain = (value.split('@')[1] || '').toLowerCase();
+    if (domain === 'gmail.com' || domain === 'googlemail.com') return 'gmail';
+    if (domain === 'qq.com' || domain === 'foxmail.com') return 'qq';
+    if (domain === '163.com' || domain === '126.com' || domain === 'yeah.net') return '163';
+    if (domain === 'outlook.com' || domain === 'hotmail.com' || domain === 'live.com' || domain === 'msn.com') return 'microsoft';
+    return '';
+  }
+
+  provider.addEventListener('change', function () {
+    providerTouched = true;
+    setProvider(true);
+  });
+  email.addEventListener('blur', function () {
+    if (providerTouched && provider.value !== '') return;
+    var detected = detectProvider(email.value);
+    if (detected) {
+      provider.value = detected;
+      setProvider(true);
+    }
+  });
+  proxyMode.addEventListener('change', updateProxy);
+  auth.addEventListener('change', function () { setProvider(false); });
+  oauthStart.addEventListener('click', function () {
+    oauthStart.disabled = true;
+    oauthStatus.textContent = '正在获取 Microsoft 授权码...';
+    fetch('/accounts/oauth/microsoft/start', {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: new URLSearchParams({csrf: '{{.CSRF}}', email: email.value})})
+      .then(function (res) { return res.json().then(function (body) { if (!res.ok) throw new Error(body.error || '授权启动失败'); return body; }); })
+      .then(function (body) {
+        oauthState.value = body.state;
+        oauthCode.textContent = body.user_code || '';
+        oauthLink.href = body.verification_uri_complete || body.verification_uri;
+        oauthDetails.hidden = false;
+        oauthStatus.textContent = body.message || '请打开授权地址完成登录，页面会自动检查状态。';
+        pollTimer = setInterval(function () {
+          fetch('/accounts/oauth/microsoft/poll?state=' + encodeURIComponent(body.state)).then(function (res) { return res.json(); }).then(function (result) {
+            if (result.status === 'authorized') { hasOAuthCredential = true; oauthStatus.textContent = 'Microsoft 已授权，可以保存账号。'; clearInterval(pollTimer); oauthStart.hidden = true; setProvider(false); }
+            else if (result.status === 'failed') { oauthStatus.textContent = result.error || '授权失败'; clearInterval(pollTimer); oauthStart.disabled = false; }
+          });
+        }, Math.max(3000, (body.interval || 5) * 1000));
+      }).catch(function (err) { oauthStatus.textContent = err.message; oauthStart.disabled = false; });
+  });
+  setProvider(false);
+  updateProxy();
+})();
+</script>
+</body>
+</html>

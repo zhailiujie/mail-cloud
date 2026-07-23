@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>设置 · mail-cloud</title>
+  <link rel="icon" href="/static/favicon.ico" type="image/x-icon">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/theme.js"></script>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-icon">✉</div>
+      <a href="/inbox">mail-cloud</a>
+    </div>
+    <nav>
+      <a href="/accounts"><span class="nav-icon">◎</span>账号</a>
+      <a href="/inbox"><span class="nav-icon">✉</span>收件箱</a>
+      <a href="/events"><span class="nav-icon">◷</span>日志</a>
+    </nav>
+  </aside>
+  <div class="main">
+    <div class="topbar">
+      <h1>设置</h1>
+      {{template "appActions" "settings"}}
+    </div>
+    <div class="content">
+      {{if .Flash}}<div class="flash">{{.Flash}}</div>{{end}}
+
+      <div class="settings-grid">
+        <div class="panel">
+          <h2>监听地址</h2>
+          <p>当前：<code>{{.Listen}}</code></p>
+          <p class="muted">修改端口请编辑 <code>config.toml</code> 中的 <code>listen</code> 后重启进程。</p>
+        </div>
+        <div class="panel">
+          <h2>修改管理员密码</h2>
+          <form method="post" action="/settings/password" class="form">
+            <input type="hidden" name="csrf" value="{{.CSRF}}">
+            <div class="form-grid">
+              <label>当前密码<input type="password" name="old_password" required placeholder="输入当前密码"></label>
+              <label>新密码<input type="password" name="new_password" required minlength="6" placeholder="至少 6 位"></label>
+            </div>
+            <div style="margin-top:0.75rem"><button type="submit">修改密码</button></div>
+          </form>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>拉取与存储</h2>
+        <form method="post" class="form">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <div class="form-grid">
+            <label>邮件保留时长
+              <select name="retention_days">
+                <option value="7"  {{if eq (index .Settings "retention_days") "7" }}selected{{end}}>7 天</option>
+                <option value="14" {{if eq (index .Settings "retention_days") "14"}}selected{{end}}>14 天</option>
+                <option value="30" {{if eq (index .Settings "retention_days") "30"}}selected{{end}}>30 天（推荐）</option>
+                <option value="60" {{if eq (index .Settings "retention_days") "60"}}selected{{end}}>60 天</option>
+                <option value="90" {{if eq (index .Settings "retention_days") "90"}}selected{{end}}>90 天</option>
+              </select>
+            </label>
+            <label>并发拉取数
+              <select name="fetch_workers">
+                <option value="1" {{if eq (index .Settings "fetch_workers") "1"}}selected{{end}}>1（省资源）</option>
+                <option value="2" {{if eq (index .Settings "fetch_workers") "2"}}selected{{end}}>2（推荐）</option>
+                <option value="4" {{if eq (index .Settings "fetch_workers") "4"}}selected{{end}}>4</option>
+                <option value="8" {{if eq (index .Settings "fetch_workers") "8"}}selected{{end}}>8（高并发）</option>
+              </select>
+            </label>
+            <label>轮询间隔
+              <select name="background_poll_interval_m">
+                <option value="5"  {{if eq (index .Settings "background_poll_interval_m") "5" }}selected{{end}}>5 分钟（频繁）</option>
+                <option value="10" {{if eq (index .Settings "background_poll_interval_m") "10"}}selected{{end}}>10 分钟（推荐）</option>
+                <option value="30" {{if eq (index .Settings "background_poll_interval_m") "30"}}selected{{end}}>30 分钟</option>
+                <option value="60" {{if eq (index .Settings "background_poll_interval_m") "60"}}selected{{end}}>60 分钟（省流量）</option>
+              </select>
+            </label>
+            <label>拉取超时
+              <select name="fetch_timeout_sec">
+                <option value="15" {{if eq (index .Settings "fetch_timeout_sec") "15"}}selected{{end}}>15 秒</option>
+                <option value="30" {{if eq (index .Settings "fetch_timeout_sec") "30"}}selected{{end}}>30 秒（推荐）</option>
+                <option value="60" {{if eq (index .Settings "fetch_timeout_sec") "60"}}selected{{end}}>60 秒（慢速网络）</option>
+              </select>
+            </label>
+            <label>单次最多拉取邮件数
+              <select name="max_messages_per_fetch">
+                <option value="20"  {{if eq (index .Settings "max_messages_per_fetch") "20" }}selected{{end}}>20 封</option>
+                <option value="50"  {{if eq (index .Settings "max_messages_per_fetch") "50" }}selected{{end}}>50 封（推荐）</option>
+                <option value="100" {{if eq (index .Settings "max_messages_per_fetch") "100"}}selected{{end}}>100 封</option>
+                <option value="200" {{if eq (index .Settings "max_messages_per_fetch") "200"}}selected{{end}}>200 封</option>
+              </select>
+            </label>
+            <label>首次同步邮件数
+              <select name="initial_sync_max_messages">
+                <option value="50"  {{if eq (index .Settings "initial_sync_max_messages") "50" }}selected{{end}}>50 封</option>
+                <option value="100" {{if eq (index .Settings "initial_sync_max_messages") "100"}}selected{{end}}>100 封（推荐）</option>
+                <option value="200" {{if eq (index .Settings "initial_sync_max_messages") "200"}}selected{{end}}>200 封</option>
+                <option value="500" {{if eq (index .Settings "initial_sync_max_messages") "500"}}selected{{end}}>500 封</option>
+              </select>
+            </label>
+            <label>正文大小限制
+              <select name="body_max_bytes">
+                <option value="51200"  {{if eq (index .Settings "body_max_bytes") "51200" }}selected{{end}}>50 KB</option>
+                <option value="102400" {{if eq (index .Settings "body_max_bytes") "102400"}}selected{{end}}>100 KB（推荐）</option>
+                <option value="524288" {{if eq (index .Settings "body_max_bytes") "524288"}}selected{{end}}>512 KB</option>
+                <option value="1048576"{{if eq (index .Settings "body_max_bytes") "1048576"}}selected{{end}}>1 MB</option>
+              </select>
+            </label>
+            <label class="check" style="align-self:end;padding-bottom:0.65rem">
+              <input type="checkbox" name="background_poll_enabled" value="1" {{if or (eq (index .Settings "background_poll_enabled") "true") (eq (index .Settings "background_poll_enabled") "1")}}checked{{end}}>
+              启用后台自动轮询
+            </label>
+          </div>
+          <div style="margin-top:1rem"><button type="submit">保存设置</button></div>
+        </form>
+      </div>
+
+      <div class="panel" id="socks5">
+        <div class="panel-header">
+          <h2 style="margin:0">SOCKS5 代理</h2>
+          <a class="btn sm" href="/proxies/new">+ 新建代理</a>
+        </div>
+        <p class="muted" style="margin-bottom:1rem">优先级：账号指定 → 全局默认 → 直连。账号可选「强制直连」覆盖。</p>
+        <form method="post" action="/proxies/global" class="form" style="margin-bottom:1.25rem" data-keep-scroll>
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <div class="form-grid">
+            <label>全局默认代理
+              <select name="global_proxy_profile_id">
+                <option value="0">直连（无代理）</option>
+                {{range .Proxies}}
+                <option value="{{.ID}}" {{if eq $.GlobalID .ID}}selected{{end}}>{{.Name}} ({{.Host}}:{{.Port}})</option>
+                {{end}}
+              </select>
+            </label>
+            <div style="align-self:end;padding-bottom:0.15rem">
+              <button type="submit" class="secondary">保存默认代理</button>
+            </div>
+          </div>
+        </form>
+        <div class="table-wrap" style="margin-bottom:0">
+          <table>
+            <thead>
+              <tr><th>名称</th><th>地址</th><th>用户</th><th>延迟</th><th>失败</th><th>最近错误</th><th>操作</th></tr>
+            </thead>
+            <tbody>
+            {{range .Proxies}}
+              <tr>
+                <td>{{.Name}}</td>
+                <td><code>{{.Host}}:{{.Port}}</code></td>
+                <td>{{if .AuthUser}}{{.AuthUser}}{{else}}<span class="muted">-</span>{{end}}</td>
+                <td>{{if .LastLatencyMS.Valid}}<span class="badge green">{{.LastLatencyMS.Int64}}ms</span>{{else}}<span class="muted">-</span>{{end}}</td>
+                <td>{{if gt .ConsecutiveFails 0}}<span class="badge red">{{.ConsecutiveFails}}</span>{{else}}<span class="muted">0</span>{{end}}</td>
+                <td class="err">{{.LastError}}</td>
+                <td>
+                  <div class="actions">
+                    <form method="post" action="/proxies/test" class="inline" data-keep-scroll>
+                      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                      <input type="hidden" name="id" value="{{.ID}}">
+                      <button type="submit" class="secondary sm">测试</button>
+                    </form>
+                    <a class="btn secondary sm" href="/proxies/edit?id={{.ID}}">编辑</a>
+                    <form method="post" action="/proxies/delete" class="inline" data-keep-scroll onsubmit="return confirm('删除该代理？')">
+                      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                      <input type="hidden" name="id" value="{{.ID}}">
+                      <button type="submit" class="danger sm">删除</button>
+                    </form>
+                  </div>
+                </td>
+              </tr>
+            {{else}}
+              <tr><td colspan="7" class="muted" style="text-align:center;padding:2rem">还没有代理，点击右上角新建 SOCKS5。</td></tr>
+            {{end}}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  // Remember scroll before proxy form posts; restore after redirect.
+  document.querySelectorAll('form[data-keep-scroll]').forEach(function (f) {
+    f.addEventListener('submit', function () {
+      try { sessionStorage.setItem('mc_settings_scroll', String(window.scrollY || window.pageYOffset || 0)); } catch (e) {}
+    });
+  });
+  function restoreScroll() {
+    var y = null;
+    try { y = sessionStorage.getItem('mc_settings_scroll'); } catch (e) {}
+    if (y !== null && y !== '') {
+      try { sessionStorage.removeItem('mc_settings_scroll'); } catch (e) {}
+      var top = parseInt(y, 10) || 0;
+      window.scrollTo(0, top);
+      return;
+    }
+    if (location.hash === '#socks5') {
+      var el = document.getElementById('socks5');
+      if (el) el.scrollIntoView({ block: 'start' });
+    }
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () {
+      requestAnimationFrame(restoreScroll);
+    });
+  } else {
+    requestAnimationFrame(restoreScroll);
+  }
+})();
+</script>
+</body>
+</html>

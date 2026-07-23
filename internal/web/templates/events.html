@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>日志 · mail-cloud</title>
+  <link rel="icon" href="/static/favicon.ico" type="image/x-icon">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/theme.js"></script>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-icon">✉</div>
+      <a href="/inbox">mail-cloud</a>
+    </div>
+    <nav>
+      <a href="/accounts"><span class="nav-icon">◎</span>账号</a>
+      <a href="/inbox"><span class="nav-icon">✉</span>收件箱</a>
+      <a href="/events" class="active"><span class="nav-icon">◷</span>日志</a>
+    </nav>
+  </aside>
+  <div class="main">
+    <div class="topbar">
+      <h1>系统日志</h1>
+      {{template "appActions" ""}}
+    </div>
+    <div class="content">
+      <div class="filters" style="margin-bottom:1.25rem">
+        <select id="level-filter" onchange="filterEvents()">
+          <option value="">全部级别</option>
+          <option value="info">info</option>
+          <option value="warn">warn</option>
+          <option value="error">error</option>
+        </select>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>时间</th><th>级别</th><th>代码</th><th>内容</th></tr></thead>
+          <tbody id="events-body">
+          {{range .Events}}
+            <tr data-level="{{.Level}}">
+              <td class="muted">{{.CreatedAt}}</td>
+              <td><span class="badge {{if eq .Level "error"}}red{{else if eq .Level "warn"}}warn{{else}}{{end}}">{{.Level}}</span></td>
+              <td><code>{{.Code}}</code></td>
+              <td>{{.Message}}</td>
+            </tr>
+          {{else}}
+            <tr><td colspan="4" class="muted" style="text-align:center;padding:2.5rem">暂无日志</td></tr>
+          {{end}}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+function filterEvents(){
+  var v = document.getElementById('level-filter').value;
+  document.querySelectorAll('#events-body tr[data-level]').forEach(function(r){
+    r.style.display = (!v || r.dataset.level === v) ? '' : 'none';
+  });
+}
+</script>
+</body>
+</html>

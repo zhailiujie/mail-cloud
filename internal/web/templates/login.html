@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>登录 · mail-cloud</title>
+  <link rel="icon" href="/static/favicon.ico" type="image/x-icon">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/theme.js"></script>
+</head>
+<body>
+<div class="auth-actions">
+  {{template "themeButton" .}}
+</div>
+<div class="auth-wrap">
+  <div class="auth-card">
+    <div class="auth-logo">
+      <div class="auth-logo-icon">✉</div>
+      <span class="auth-logo-text">mail-cloud</span>
+    </div>
+    <h1>欢迎回来</h1>
+    <p class="sub">轻量邮件接收控制台</p>
+    {{if .Error}}<div class="alert">{{.Error}}</div>{{end}}
+    <form method="post" action="/login" class="form">
+      <label>管理员密码<input type="password" name="password" required autofocus placeholder="输入密码"></label>
+      <button type="submit">登录</button>
+    </form>
+  </div>
+</div>
+</body>
+</html>

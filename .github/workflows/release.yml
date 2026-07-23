@@ -1,0 +1,115 @@
+name: Release binaries
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release VERSION
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Read version
+        id: version
+        shell: bash
+        run: |
+          version="$(tr -d '[:space:]' < VERSION)"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid VERSION: $version" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
+      - name: Check whether release already exists
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        shell: bash
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Release $TAG already exists; nothing will be published."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Go
+        if: steps.existing.outputs.exists != 'true'
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build Windows and Linux
+        if: steps.existing.outputs.exists != 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts stage
+
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
+            go build -trimpath -ldflags "-s -w -X main.version=$VERSION" \
+            -o "artifacts/mail-cloud-$VERSION-windows-amd64.exe" ./cmd/mail-cloud
+
+          linux_dir="mail-cloud-$VERSION-linux-amd64"
+          mkdir -p "stage/$linux_dir"
+          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 \
+            go build -trimpath -ldflags "-s -w -X main.version=$VERSION" \
+            -o "stage/$linux_dir/mail-cloud" ./cmd/mail-cloud
+          chmod 0755 "stage/$linux_dir/mail-cloud"
+          cp configs/config.example.toml "stage/$linux_dir/config.example.toml"
+          cp README.md "stage/$linux_dir/README.md"
+          tar -C stage -czf "artifacts/$linux_dir.tar.gz" "$linux_dir"
+
+          (
+            cd artifacts
+            sha256sum "mail-cloud-$VERSION-windows-amd64.exe" \
+              "$linux_dir.tar.gz" > SHA256SUMS.txt
+          )
+
+      - name: Verify Linux binary is self-contained
+        if: steps.existing.outputs.exists != 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        shell: bash
+        run: |
+          binary="stage/mail-cloud-$VERSION-linux-amd64/mail-cloud"
+          file "$binary"
+          if ldd "$binary" >/tmp/ldd-output 2>&1; then
+            cat /tmp/ldd-output
+            echo "Linux binary is dynamically linked" >&2
+            exit 1
+          fi
+          cat /tmp/ldd-output || true
+          "$binary" -version
+
+      - name: Publish GitHub Release
+        if: steps.existing.outputs.exists != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        shell: bash
+        run: |
+          gh release create "$TAG" artifacts/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "$TAG" \
+            --generate-notes
