@@ -11,7 +11,7 @@ func (db *DB) ListAccounts() ([]Account, error) {
 	rows, err := db.sql.Query(`SELECT id, email, display_name, provider, enabled, auth_type, secret_blob,
 		imap_host, imap_port, imap_tls_mode, smtp_host, smtp_port, smtp_tls_mode,
 		proxy_mode, proxy_profile_id, folder_config, state, last_error_code, last_error_message,
-		last_success_at, last_message_at, next_poll_at, created_at, updated_at
+		last_success_at, last_message_at, next_poll_at, failure_count, created_at, updated_at
 		FROM accounts ORDER BY email`)
 	if err != nil {
 		return nil, err
@@ -25,7 +25,7 @@ func (db *DB) ListEnabledAccounts() ([]Account, error) {
 	rows, err := db.sql.Query(`SELECT id, email, display_name, provider, enabled, auth_type, secret_blob,
 		imap_host, imap_port, imap_tls_mode, smtp_host, smtp_port, smtp_tls_mode,
 		proxy_mode, proxy_profile_id, folder_config, state, last_error_code, last_error_message,
-		last_success_at, last_message_at, next_poll_at, created_at, updated_at
+		last_success_at, last_message_at, next_poll_at, failure_count, created_at, updated_at
 		FROM accounts WHERE enabled=1 ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -39,7 +39,7 @@ func (db *DB) GetAccount(id int64) (*Account, error) {
 	row := db.sql.QueryRow(`SELECT id, email, display_name, provider, enabled, auth_type, secret_blob,
 		imap_host, imap_port, imap_tls_mode, smtp_host, smtp_port, smtp_tls_mode,
 		proxy_mode, proxy_profile_id, folder_config, state, last_error_code, last_error_message,
-		last_success_at, last_message_at, next_poll_at, created_at, updated_at
+		last_success_at, last_message_at, next_poll_at, failure_count, created_at, updated_at
 		FROM accounts WHERE id=?`, id)
 	a, err := scanAccount(row)
 	if err == sql.ErrNoRows {
@@ -54,7 +54,7 @@ func (db *DB) GetAccountByEmail(email string) (*Account, error) {
 	row := db.sql.QueryRow(`SELECT id, email, display_name, provider, enabled, auth_type, secret_blob,
 		imap_host, imap_port, imap_tls_mode, smtp_host, smtp_port, smtp_tls_mode,
 		proxy_mode, proxy_profile_id, folder_config, state, last_error_code, last_error_message,
-		last_success_at, last_message_at, next_poll_at, created_at, updated_at
+		last_success_at, last_message_at, next_poll_at, failure_count, created_at, updated_at
 		FROM accounts WHERE email=?`, strings.TrimSpace(email))
 	a, err := scanAccount(row)
 	if err == sql.ErrNoRows {
@@ -77,12 +77,12 @@ func (db *DB) CreateAccount(a *Account) (int64, error) {
 			email, display_name, provider, enabled, auth_type, secret_blob,
 			imap_host, imap_port, imap_tls_mode, smtp_host, smtp_port, smtp_tls_mode,
 			proxy_mode, proxy_profile_id, folder_config, state, last_error_code, last_error_message,
-			last_success_at, last_message_at, next_poll_at, created_at, updated_at
-		) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			last_success_at, last_message_at, next_poll_at, failure_count, created_at, updated_at
+		) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			strings.TrimSpace(a.Email), a.DisplayName, a.Provider, boolToInt(a.Enabled), a.AuthType, a.SecretBlob,
 			a.IMAPHost, a.IMAPPort, a.IMAPTLSMode, a.SMTPHost, a.SMTPPort, a.SMTPTLSMode,
 			a.ProxyMode, a.ProxyProfileID, a.FolderConfig, a.State, a.LastErrorCode, a.LastErrorMessage,
-			a.LastSuccessAt, a.LastMessageAt, a.NextPollAt, a.CreatedAt, a.UpdatedAt,
+			a.LastSuccessAt, a.LastMessageAt, a.NextPollAt, a.FailureCount, a.CreatedAt, a.UpdatedAt,
 		)
 		if err != nil {
 			return err
@@ -95,19 +95,31 @@ func (db *DB) CreateAccount(a *Account) (int64, error) {
 
 // UpdateAccount updates editable fields.
 func (db *DB) UpdateAccount(a *Account) error {
+	return db.UpdateAccountAndResetCursors(a, false)
+}
+
+// UpdateAccountAndResetCursors updates account configuration and optionally
+// invalidates mailbox cursors in the same transaction.
+func (db *DB) UpdateAccountAndResetCursors(a *Account, resetCursors bool) error {
 	a.UpdatedAt = Now()
 	return db.WithWrite(func(tx *sql.Tx) error {
 		_, err := tx.Exec(`UPDATE accounts SET
 			email=?, display_name=?, provider=?, enabled=?, auth_type=?, secret_blob=?,
 			imap_host=?, imap_port=?, imap_tls_mode=?, smtp_host=?, smtp_port=?, smtp_tls_mode=?,
 			proxy_mode=?, proxy_profile_id=?, folder_config=?, state=?, last_error_code=?, last_error_message=?,
-			last_success_at=?, last_message_at=?, next_poll_at=?, updated_at=?
+			last_success_at=?, last_message_at=?, next_poll_at=?, failure_count=?, updated_at=?
 			WHERE id=?`,
 			strings.TrimSpace(a.Email), a.DisplayName, a.Provider, boolToInt(a.Enabled), a.AuthType, a.SecretBlob,
 			a.IMAPHost, a.IMAPPort, a.IMAPTLSMode, a.SMTPHost, a.SMTPPort, a.SMTPTLSMode,
 			a.ProxyMode, a.ProxyProfileID, a.FolderConfig, a.State, a.LastErrorCode, a.LastErrorMessage,
-			a.LastSuccessAt, a.LastMessageAt, a.NextPollAt, a.UpdatedAt, a.ID,
+			a.LastSuccessAt, a.LastMessageAt, a.NextPollAt, a.FailureCount, a.UpdatedAt, a.ID,
 		)
+		if err != nil {
+			return err
+		}
+		if resetCursors {
+			_, err = tx.Exec(`DELETE FROM mailbox_cursors WHERE account_id=?`, a.ID)
+		}
 		return err
 	})
 }
@@ -117,6 +129,16 @@ func (db *DB) UpdateAccountState(id int64, state, errCode, errMsg string) error 
 	return db.WithWrite(func(tx *sql.Tx) error {
 		_, err := tx.Exec(`UPDATE accounts SET state=?, last_error_code=?, last_error_message=?, updated_at=? WHERE id=?`,
 			state, errCode, truncate(errMsg, 500), Now(), id)
+		return err
+	})
+}
+
+// MarkAccountFetchFailure records a bounded retry time for a temporary failure.
+func (db *DB) MarkAccountFetchFailure(id int64, state, errCode, errMsg string, nextPoll time.Time) error {
+	return db.WithWrite(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE accounts SET state=?, last_error_code=?, last_error_message=?,
+			failure_count=failure_count+1, next_poll_at=?, updated_at=? WHERE id=?`,
+			state, errCode, truncate(errMsg, 500), nextPoll.UTC().Format(time.RFC3339), Now(), id)
 		return err
 	})
 }
@@ -135,12 +157,12 @@ func (db *DB) MarkAccountFetchSuccess(id int64, gotMessage bool, nextPoll time.T
 		now := Now()
 		if gotMessage {
 			_, err := tx.Exec(`UPDATE accounts SET state='IDLE_LOCAL', last_error_code='', last_error_message='',
-				last_success_at=?, last_message_at=?, next_poll_at=?, updated_at=? WHERE id=?`,
+				last_success_at=?, last_message_at=?, next_poll_at=?, failure_count=0, updated_at=? WHERE id=?`,
 				now, now, nextPoll.UTC().Format(time.RFC3339), now, id)
 			return err
 		}
 		_, err := tx.Exec(`UPDATE accounts SET state='IDLE_LOCAL', last_error_code='', last_error_message='',
-			last_success_at=?, next_poll_at=?, updated_at=? WHERE id=?`,
+			last_success_at=?, next_poll_at=?, failure_count=0, updated_at=? WHERE id=?`,
 			now, nextPoll.UTC().Format(time.RFC3339), now, id)
 		return err
 	})
@@ -203,7 +225,7 @@ func scanAccount(row scannable) (*Account, error) {
 	err := row.Scan(&a.ID, &a.Email, &a.DisplayName, &a.Provider, &enabled, &a.AuthType, &a.SecretBlob,
 		&a.IMAPHost, &a.IMAPPort, &a.IMAPTLSMode, &a.SMTPHost, &a.SMTPPort, &a.SMTPTLSMode,
 		&a.ProxyMode, &a.ProxyProfileID, &a.FolderConfig, &a.State, &a.LastErrorCode, &a.LastErrorMessage,
-		&a.LastSuccessAt, &a.LastMessageAt, &a.NextPollAt, &a.CreatedAt, &a.UpdatedAt)
+		&a.LastSuccessAt, &a.LastMessageAt, &a.NextPollAt, &a.FailureCount, &a.CreatedAt, &a.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}

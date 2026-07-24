@@ -10,12 +10,15 @@
 - 可关闭的低频后台轮询，默认间隔 10 分钟
 - 全局并发限制，默认 3，最大 8
 - SQLite 本地存储和 UID 增量同步
+- 首次仅同步最近 24 小时内、不超过配置上限的邮件，并按小批次连续完成
+- 网络和代理异常使用带抖动的指数退避，手动刷新仍可立即重试
+- 单封邮件按正文设置限制下载，避免附件或超大邮件占用过多内存
 - XChaCha20-Poly1305 加密账号凭据、邮件主题、正文和验证码
-- 纯文本与安全清洗后的 HTML 邮件正文
+- 安全清洗后的邮件正文视图，远程图片默认直接显示
 - 验证码候选提取
 - SOCKS5 代理，支持全局默认和账号级继承、指定代理、强制直连
 - 管理员登录、CSRF 防护、登录限流、亮色与暗色主题
-- `/healthz` 健康检查
+- `/mail/healthz` 健康检查
 
 当前不包含 Gmail OAuth2、SMTP 回复、转发和附件管理。
 
@@ -37,8 +40,8 @@ scripts\windows\mail-cloud.bat build-linux
 
 | 参数 | 作用 |
 | --- | --- |
-| 无参数或 `run` | 启动服务；缺少 `mail-cloud.exe` 时自动构建 |
-| `build` | 构建 `mail-cloud.exe` |
+| 无参数或 `run` | 启动服务；缺少 `mailCloud.exe` 时自动构建 |
+| `build` | 构建 `mailCloud.exe` |
 | `stop` | 只停止由当前项目目录启动的实例 |
 | `build-linux` | 交叉编译 `dist\mail-cloud-linux` |
 
@@ -85,7 +88,7 @@ microsoft_client_id = ""
 
 ## 首次使用
 
-启动后访问 `http://127.0.0.1:8088`：
+启动后访问 `http://127.0.0.1:8088/mail`。根地址及不带 `/mail` 前缀的旧路径不会开放：
 
 1. 设置管理员密码。
 2. 添加邮箱账号并选择认证方式。
@@ -111,12 +114,12 @@ microsoft_client_id = ""
 
 请完整备份 `data/`。主密钥丢失后，加密凭据和邮件正文无法恢复。绑定到非本机地址前，应设置强管理员密码并通过防火墙或反向代理限制访问。
 
-HTML 邮件默认阻止远程图片，详情页可按需临时加载；HTML 会经过清洗并在沙箱 iframe 中展示。
+HTML 邮件会经过安全清洗并在沙箱 iframe 中展示，远程图片默认直接加载；脚本、表单和来源信息仍会被阻止。
 
 ## 健康检查
 
 ```bash
-curl http://127.0.0.1:8088/healthz
+curl http://127.0.0.1:8088/mail/healthz
 ```
 
 正常返回：
@@ -127,7 +130,7 @@ ok
 
 ## 版本与 Release
 
-项目根目录的 `VERSION` 是发布版本号，例如 `0.1.0`。代码推送到 `master` 后，GitHub Actions 会检查对应的 `v0.1.0` Release：
+项目根目录的 `VERSION` 是发布版本号，例如 `0.2.0`。代码推送到 `master` 后，GitHub Actions 会检查对应的 `v0.2.0` Release：
 
 - Release 不存在：构建并发布 Windows amd64 EXE、Linux amd64 免环境 tar.gz 和 SHA-256 校验文件。
 - Release 已存在：本次推送不重复发布。
@@ -136,8 +139,8 @@ ok
 Linux 包内的 `mail-cloud` 是静态单文件程序，解压后可直接运行：
 
 ```bash
-tar -xzf mail-cloud-0.1.0-linux-amd64.tar.gz
-cd mail-cloud-0.1.0-linux-amd64
+tar -xzf mail-cloud-0.2.0-linux-amd64.tar.gz
+cd mail-cloud-0.2.0-linux-amd64
 ./mail-cloud
 ```
 

@@ -2,31 +2,22 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>设置 · mail-cloud</title>
-  <link rel="icon" href="/static/favicon.ico" type="image/x-icon">
-  <link rel="stylesheet" href="/static/style.css">
-  <script src="/static/theme.js"></script>
+  <link rel="icon" href="/mail/static/favicon.ico?v=2" type="image/x-icon">
+  <link rel="stylesheet" href="/mail/static/style.css">
+  <script src="/mail/static/theme.js"></script>
 </head>
 <body>
 <div class="layout">
-  <aside class="sidebar">
-    <div class="brand">
-      <div class="brand-icon">✉</div>
-      <a href="/inbox">mail-cloud</a>
-    </div>
-    <nav>
-      <a href="/accounts"><span class="nav-icon">◎</span>账号</a>
-      <a href="/inbox"><span class="nav-icon">✉</span>收件箱</a>
-      <a href="/events"><span class="nav-icon">◷</span>日志</a>
-    </nav>
-  </aside>
+  {{template "mailboxSidebar" .}}
   <div class="main">
     <div class="topbar">
       <h1>设置</h1>
-      {{template "appActions" "settings"}}
+      {{template "appActions" .}}
     </div>
-    <div class="content">
-      {{if .Flash}}<div class="flash">{{.Flash}}</div>{{end}}
+    <div class="content workspace-content">
+      {{template "flashToast" .}}
 
       <div class="settings-grid">
         <div class="panel">
@@ -34,22 +25,22 @@
           <p>当前：<code>{{.Listen}}</code></p>
           <p class="muted">修改端口请编辑 <code>config.toml</code> 中的 <code>listen</code> 后重启进程。</p>
         </div>
-        <div class="panel">
+        <div class="panel settings-panel">
           <h2>修改管理员密码</h2>
-          <form method="post" action="/settings/password" class="form">
+          <form method="post" action="/mail/settings/password" class="form settings-form">
             <input type="hidden" name="csrf" value="{{.CSRF}}">
             <div class="form-grid">
               <label>当前密码<input type="password" name="old_password" required placeholder="输入当前密码"></label>
               <label>新密码<input type="password" name="new_password" required minlength="6" placeholder="至少 6 位"></label>
             </div>
-            <div style="margin-top:0.75rem"><button type="submit">修改密码</button></div>
+            <div class="settings-actions"><button type="submit">修改密码</button></div>
           </form>
         </div>
       </div>
 
       <div class="panel">
         <h2>拉取与存储</h2>
-        <form method="post" class="form">
+        <form method="post" class="form settings-form">
           <input type="hidden" name="csrf" value="{{.CSRF}}">
           <div class="form-grid">
             <label>邮件保留时长
@@ -113,17 +104,17 @@
               启用后台自动轮询
             </label>
           </div>
-          <div style="margin-top:1rem"><button type="submit">保存设置</button></div>
+          <div class="settings-actions"><button type="submit">保存设置</button></div>
         </form>
       </div>
 
       <div class="panel" id="socks5">
         <div class="panel-header">
           <h2 style="margin:0">SOCKS5 代理</h2>
-          <a class="btn sm" href="/proxies/new">+ 新建代理</a>
+          <a class="btn sm" href="/mail/proxies/new">+ 新建代理</a>
         </div>
         <p class="muted" style="margin-bottom:1rem">优先级：账号指定 → 全局默认 → 直连。账号可选「强制直连」覆盖。</p>
-        <form method="post" action="/proxies/global" class="form" style="margin-bottom:1.25rem" data-keep-scroll>
+        <form method="post" action="/mail/proxies/global" class="form settings-form proxy-default-form" data-keep-scroll>
           <input type="hidden" name="csrf" value="{{.CSRF}}">
           <div class="form-grid">
             <label>全局默认代理
@@ -134,10 +125,8 @@
                 {{end}}
               </select>
             </label>
-            <div style="align-self:end;padding-bottom:0.15rem">
-              <button type="submit" class="secondary">保存默认代理</button>
-            </div>
           </div>
+          <div class="settings-actions"><button type="submit">保存默认代理</button></div>
         </form>
         <div class="table-wrap" style="margin-bottom:0">
           <table>
@@ -155,13 +144,13 @@
                 <td class="err">{{.LastError}}</td>
                 <td>
                   <div class="actions">
-                    <form method="post" action="/proxies/test" class="inline" data-keep-scroll>
+                    <form method="post" action="/mail/proxies/test" class="inline" data-keep-scroll>
                       <input type="hidden" name="csrf" value="{{$.CSRF}}">
                       <input type="hidden" name="id" value="{{.ID}}">
                       <button type="submit" class="secondary sm">测试</button>
                     </form>
-                    <a class="btn secondary sm" href="/proxies/edit?id={{.ID}}">编辑</a>
-                    <form method="post" action="/proxies/delete" class="inline" data-keep-scroll onsubmit="return confirm('删除该代理？')">
+                    <a class="btn secondary sm" href="/mail/proxies/edit?id={{.ID}}">编辑</a>
+                    <form method="post" action="/mail/proxies/delete" class="inline" data-keep-scroll onsubmit="return confirm('删除该代理？')">
                       <input type="hidden" name="csrf" value="{{$.CSRF}}">
                       <input type="hidden" name="id" value="{{.ID}}">
                       <button type="submit" class="danger sm">删除</button>

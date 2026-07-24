@@ -1,0 +1,1 @@
+ALTER TABLE accounts ADD COLUMN failure_count INTEGER NOT NULL DEFAULT 0;

@@ -2,6 +2,7 @@ package storage
 
 import (
 	"database/sql"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -31,6 +32,7 @@ type Account struct {
 	LastSuccessAt    sql.NullString
 	LastMessageAt    sql.NullString
 	NextPollAt       sql.NullString
+	FailureCount     int
 	CreatedAt        string
 	UpdatedAt        string
 }
@@ -104,6 +106,27 @@ func (db *DB) SetSetting(key, value string) error {
 		_, err := tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?)
 			ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value)
 		return err
+	})
+}
+
+// SetSettings updates related settings atomically.
+func (db *DB) SetSettings(values map[string]string) error {
+	if len(values) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return db.WithWrite(func(tx *sql.Tx) error {
+		for _, key := range keys {
+			if _, err := tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?)
+				ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, values[key]); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
@@ -204,6 +227,25 @@ func (db *DB) DeleteSession(id string) error {
 		_, err := tx.Exec(`DELETE FROM sessions WHERE id=?`, id)
 		return err
 	})
+}
+
+// CleanupExpiredSessions removes abandoned expired sessions in bounded batches.
+func (db *DB) CleanupExpiredSessions(batch int) (int64, error) {
+	if batch <= 0 {
+		batch = 200
+	}
+	var deleted int64
+	err := db.WithWrite(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`DELETE FROM sessions WHERE id IN (
+			SELECT id FROM sessions WHERE expires_at < ? LIMIT ?
+		)`, Now(), batch)
+		if err != nil {
+			return err
+		}
+		deleted, err = res.RowsAffected()
+		return err
+	})
+	return deleted, err
 }
 
 // AddEvent inserts a system event.

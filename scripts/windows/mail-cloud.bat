@@ -38,20 +38,20 @@ if not errorlevel 1 if exist "assets\icon.ico" (
 echo [mail-cloud] Tidying modules...
 go mod tidy || exit /b 1
 echo [mail-cloud] Building Windows executable...
-go build -trimpath -ldflags "-X main.version=%VERSION%" -o "mail-cloud.exe" ./cmd/mail-cloud || exit /b 1
-echo [mail-cloud] Built: %ROOT%\mail-cloud.exe
+go build -trimpath -ldflags "-X main.version=%VERSION%" -o "mailCloud.exe" ./cmd/mail-cloud || exit /b 1
+echo [mail-cloud] Built: %ROOT%\mailCloud.exe
 exit /b 0
 
 :run
-if not exist "mail-cloud.exe" (
+if not exist "mailCloud.exe" (
   call :build || exit /b 1
 )
-echo [mail-cloud] Starting http://127.0.0.1:8088
-"%ROOT%\mail-cloud.exe" -config "%ROOT%\config.toml"
+echo [mail-cloud] Starting http://127.0.0.1:8088/mail
+"%ROOT%\mailCloud.exe" -config "%ROOT%\config.toml"
 exit /b %ERRORLEVEL%
 
 :stop
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command "$target=[IO.Path]::GetFullPath('%ROOT%\mail-cloud.exe'); $items=Get-Process -Name 'mail-cloud' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and [IO.Path]::GetFullPath($_.Path) -eq $target }; if(-not $items){ Write-Host '[mail-cloud] No local process is running.'; exit 0 }; foreach($item in $items){ Write-Host ('[mail-cloud] Stopping PID ' + $item.Id); Stop-Process -Id $item.Id }"
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command "$target=[IO.Path]::GetFullPath('%ROOT%\mailCloud.exe'); $items=Get-Process -Name 'mailCloud' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and [IO.Path]::GetFullPath($_.Path) -eq $target }; if(-not $items){ Write-Host '[mail-cloud] No local process is running.'; exit 0 }; foreach($item in $items){ Write-Host ('[mail-cloud] Stopping PID ' + $item.Id); Stop-Process -Id $item.Id }"
 exit /b %ERRORLEVEL%
 
 :build_linux
@@ -72,7 +72,7 @@ exit /b 0
 echo Usage: mail-cloud.bat [run^|build^|stop^|build-linux]
 echo.
 echo   run          Start the service. This is the default action.
-echo   build        Build mail-cloud.exe.
+echo   build        Build mailCloud.exe.
 echo   stop         Stop the instance launched from this directory.
 echo   build-linux  Cross-compile dist\mail-cloud-linux.
 exit /b 0

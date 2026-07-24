@@ -1,6 +1,8 @@
 package web
 
 import (
+	"context"
+	"crypto/subtle"
 	"database/sql"
 	"embed"
 	"encoding/json"
@@ -30,6 +32,21 @@ import (
 
 //go:embed templates/* static/*
 var assets embed.FS
+
+const webBasePath = "/mail"
+
+func webPath(path string) string {
+	if path == "" || path == "/" {
+		return webBasePath + "/"
+	}
+	if path == webBasePath || strings.HasPrefix(path, webBasePath+"/") {
+		return path
+	}
+	if strings.HasPrefix(path, "/") {
+		return webBasePath + path
+	}
+	return webBasePath + "/" + path
+}
 
 // Deps wires web handlers.
 type Deps struct {
@@ -105,7 +122,26 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/proxies/test", s.requireAuth(s.handleProxyTest))
 	mux.HandleFunc("/proxies/global", s.requireAuth(s.handleProxyGlobal))
 
-	return mux
+	root := http.NewServeMux()
+	root.Handle(webBasePath+"/", http.StripPrefix(webBasePath, securityHeaders(mux)))
+	root.HandleFunc(webBasePath, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, webBasePath+"/", http.StatusTemporaryRedirect)
+	})
+	return root
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		// The raw mail endpoint is intentionally framed by the same-origin message
+		// page and supplies its own stricter CSP in handleMessageRaw.
+		if r.URL.Path != "/inbox/raw" {
+			w.Header().Set("X-Frame-Options", "DENY")
+			w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
@@ -124,8 +160,29 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, dat
 		data = pageData{}
 	}
 	data["AppName"] = "mail-cloud"
+	activeSection := ""
+	if strings.HasPrefix(r.URL.Path, "/accounts") {
+		activeSection = "accounts"
+	} else if strings.HasPrefix(r.URL.Path, "/events") {
+		activeSection = "events"
+	} else if strings.HasPrefix(r.URL.Path, "/settings") || strings.HasPrefix(r.URL.Path, "/proxies") {
+		activeSection = "settings"
+	}
+	data["ActiveSection"] = activeSection
+	if _, ok := data["SelectedAccountID"]; !ok {
+		data["SelectedAccountID"] = int64(0)
+	}
+	if _, exists := data["SidebarAccounts"]; !exists && s.deps.DB != nil {
+		if accounts, err := s.deps.DB.ListAccounts(); err == nil {
+			data["SidebarAccounts"] = accounts
+			data["HasSidebarAccounts"] = len(accounts) > 0
+		}
+	}
 	if _, ok := data["Flash"]; !ok {
 		data["Flash"] = takeFlash(w, r)
+	}
+	if flash, ok := data["Flash"].(string); ok && flash != "" {
+		data["FlashError"] = flashIsError(flash)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := s.tpl.ExecuteTemplate(w, name, data); err != nil {
@@ -142,18 +199,18 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		if !ok {
-			http.Redirect(w, r, "/setup", http.StatusFound)
+			http.Redirect(w, r, webPath("/setup"), http.StatusFound)
 			return
 		}
 		sid := sessionID(r)
 		if sid == "" {
-			http.Redirect(w, r, "/login", http.StatusFound)
+			http.Redirect(w, r, webPath("/login"), http.StatusFound)
 			return
 		}
 		csrf, valid, err := s.deps.DB.GetSession(sid)
 		if err != nil || !valid {
 			clearSession(w)
-			http.Redirect(w, r, "/login", http.StatusFound)
+			http.Redirect(w, r, webPath("/login"), http.StatusFound)
 			return
 		}
 		_ = s.deps.DB.TouchSession(sid, 12*time.Hour)
@@ -188,7 +245,7 @@ func setSession(w http.ResponseWriter, id string) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     "mc_session",
 		Value:    id,
-		Path:     "/",
+		Path:     webBasePath,
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   int((12 * time.Hour).Seconds()),
@@ -196,25 +253,72 @@ func setSession(w http.ResponseWriter, id string) {
 }
 
 func clearSession(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{Name: "mc_session", Value: "", Path: "/", MaxAge: -1, HttpOnly: true})
+	for _, path := range []string{webBasePath, "/"} {
+		http.SetCookie(w, &http.Cookie{Name: "mc_session", Value: "", Path: path, MaxAge: -1, HttpOnly: true})
+	}
+}
+
+const setupCSRFCookie = "mc_setup_csrf"
+
+func issueSetupCSRF(w http.ResponseWriter) (string, error) {
+	token, err := secrets.RandomToken(16)
+	if err != nil {
+		return "", err
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name: setupCSRFCookie, Value: token, Path: webPath("/setup"), MaxAge: 10 * 60,
+		HttpOnly: true, SameSite: http.SameSiteStrictMode,
+	})
+	return token, nil
+}
+
+func validSetupCSRF(r *http.Request) bool {
+	cookie, err := r.Cookie(setupCSRFCookie)
+	if err != nil || cookie.Value == "" {
+		return false
+	}
+	formToken := r.FormValue("setup_csrf")
+	return len(formToken) == len(cookie.Value) &&
+		subtle.ConstantTimeCompare([]byte(formToken), []byte(cookie.Value)) == 1
+}
+
+func clearSetupCSRF(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name: setupCSRFCookie, Value: "", Path: webPath("/setup"), MaxAge: -1,
+		HttpOnly: true, SameSite: http.SameSiteStrictMode,
+	})
 }
 
 func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
-	exists, _ := s.deps.DB.AdminExists()
+	exists, err := s.deps.DB.AdminExists()
+	if err != nil {
+		http.Error(w, "数据库暂时不可用", http.StatusInternalServerError)
+		return
+	}
 	if exists {
-		http.Redirect(w, r, "/login", http.StatusFound)
+		clearSetupCSRF(w)
+		http.Redirect(w, r, webPath("/login"), http.StatusFound)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		http.Error(w, "method", http.StatusMethodNotAllowed)
 		return
 	}
 	if r.Method == http.MethodPost {
 		_ = r.ParseForm()
+		if !validSetupCSRF(r) {
+			http.Error(w, "invalid setup csrf token", http.StatusForbidden)
+			return
+		}
+		setupCSRF := r.FormValue("setup_csrf")
 		p1 := r.FormValue("password")
 		p2 := r.FormValue("password2")
 		if len(p1) < 6 {
-			s.render(w, r, "setup.html", pageData{"Error": "密码至少 6 位"})
+			s.render(w, r, "setup.html", pageData{"Error": "密码至少 6 位", "SetupCSRF": setupCSRF})
 			return
 		}
 		if p1 != p2 {
-			s.render(w, r, "setup.html", pageData{"Error": "两次密码不一致"})
+			s.render(w, r, "setup.html", pageData{"Error": "两次密码不一致", "SetupCSRF": setupCSRF})
 			return
 		}
 		hash, err := secrets.HashPassword(p1)
@@ -226,16 +330,26 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), 500)
 			return
 		}
-		http.Redirect(w, r, "/login", http.StatusFound)
+		clearSetupCSRF(w)
+		http.Redirect(w, r, webPath("/login"), http.StatusFound)
 		return
 	}
-	s.render(w, r, "setup.html", nil)
+	setupCSRF, err := issueSetupCSRF(w)
+	if err != nil {
+		http.Error(w, "生成初始化令牌失败", http.StatusInternalServerError)
+		return
+	}
+	s.render(w, r, "setup.html", pageData{"SetupCSRF": setupCSRF})
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
-	exists, _ := s.deps.DB.AdminExists()
+	exists, err := s.deps.DB.AdminExists()
+	if err != nil {
+		http.Error(w, "数据库暂时不可用", http.StatusInternalServerError)
+		return
+	}
 	if !exists {
-		http.Redirect(w, r, "/setup", http.StatusFound)
+		http.Redirect(w, r, webPath("/setup"), http.StatusFound)
 		return
 	}
 	if r.Method == http.MethodPost {
@@ -247,7 +361,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		pass := r.FormValue("password")
 		hash, err := s.deps.DB.GetAdminHash()
-		if err != nil || !secrets.VerifyPassword(pass, hash) {
+		if err != nil {
+			http.Error(w, "数据库暂时不可用", http.StatusInternalServerError)
+			return
+		}
+		if !secrets.VerifyPassword(pass, hash) {
 			s.loginL.Fail(r)
 			s.render(w, r, "login.html", pageData{"Error": "密码错误"})
 			return
@@ -268,18 +386,25 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		setSession(w, sid)
-		http.Redirect(w, r, "/", http.StatusFound)
+		http.Redirect(w, r, webPath("/"), http.StatusFound)
 		return
 	}
 	s.render(w, r, "login.html", nil)
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method", http.StatusMethodNotAllowed)
+		return
+	}
 	if sid := sessionID(r); sid != "" {
-		_ = s.deps.DB.DeleteSession(sid)
+		if err := s.deps.DB.DeleteSession(sid); err != nil {
+			http.Error(w, "退出登录失败", http.StatusInternalServerError)
+			return
+		}
 	}
 	clearSession(w)
-	http.Redirect(w, r, "/login", http.StatusFound)
+	http.Redirect(w, r, webPath("/login"), http.StatusFound)
 }
 
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
@@ -287,7 +412,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	http.Redirect(w, r, "/inbox", http.StatusFound)
+	http.Redirect(w, r, webPath("/inbox"), http.StatusFound)
 }
 
 func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
@@ -296,7 +421,9 @@ func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	s.render(w, r, "accounts.html", pageData{"CSRF": s.csrf(r), "Accounts": accs})
+	s.render(w, r, "accounts.html", pageData{
+		"CSRF": s.csrf(r), "Accounts": accs, "SidebarAccounts": accs,
+	})
 }
 
 func (s *Server) handleAccountNew(w http.ResponseWriter, r *http.Request) {
@@ -351,13 +478,16 @@ func (s *Server) handleAccountNew(w http.ResponseWriter, r *http.Request) {
 			s.renderAccountForm(w, r, a, true, presets, err.Error())
 			return
 		}
+		if stateID := strings.TrimSpace(r.FormValue("oauth_state")); stateID != "" {
+			_ = s.deps.DB.DeleteOAuthState(stateID, sessionID(r))
+		}
 		if a.Enabled {
 			s.deps.Scheduler.EnqueueAccount(id, true)
 		}
 		if r.FormValue("submit_action") == "test" {
 			redirectFlash(w, r, "/accounts", "连接成功，账号已保存")
 		} else {
-			http.Redirect(w, r, "/accounts", http.StatusFound)
+			http.Redirect(w, r, webPath("/accounts"), http.StatusFound)
 		}
 		return
 	}
@@ -433,21 +563,49 @@ func (s *Server) handleAccountEdit(w http.ResponseWriter, r *http.Request) {
 		} else {
 			a.SecretBlob = acc.SecretBlob
 		}
-		// preserve runtime fields
-		a.State = acc.State
-		a.LastErrorCode = acc.LastErrorCode
-		a.LastErrorMessage = acc.LastErrorMessage
+		mailboxChanged := !strings.EqualFold(a.Email, acc.Email) ||
+			!strings.EqualFold(a.IMAPHost, acc.IMAPHost) || a.IMAPPort != acc.IMAPPort ||
+			a.IMAPTLSMode != acc.IMAPTLSMode || a.Provider != acc.Provider
+		connectionChanged := mailboxChanged || a.AuthType != acc.AuthType || secret != "" ||
+			strings.TrimSpace(r.FormValue("oauth_state")) != "" || a.ProxyMode != acc.ProxyMode ||
+			a.ProxyProfileID != acc.ProxyProfileID || a.Enabled != acc.Enabled ||
+			r.FormValue("submit_action") == "test"
+		if connectionChanged {
+			a.State = "IDLE_LOCAL"
+			if !a.Enabled {
+				a.State = "DISABLED"
+			}
+			a.LastErrorCode = ""
+			a.LastErrorMessage = ""
+			a.NextPollAt = sql.NullString{}
+			a.FailureCount = 0
+		} else {
+			// Preserve runtime fields for display-only edits.
+			a.State = acc.State
+			a.LastErrorCode = acc.LastErrorCode
+			a.LastErrorMessage = acc.LastErrorMessage
+			a.NextPollAt = acc.NextPollAt
+			a.FailureCount = acc.FailureCount
+		}
 		a.LastSuccessAt = acc.LastSuccessAt
 		a.LastMessageAt = acc.LastMessageAt
-		a.NextPollAt = acc.NextPollAt
-		if err := s.deps.DB.UpdateAccount(a); err != nil {
+		if connectionChanged {
+			s.deps.Scheduler.InvalidateAccount(a.ID)
+		}
+		if err := s.deps.DB.UpdateAccountAndResetCursors(a, mailboxChanged); err != nil {
 			s.renderAccountForm(w, r, a, false, presets, err.Error())
 			return
+		}
+		if stateID := strings.TrimSpace(r.FormValue("oauth_state")); stateID != "" {
+			_ = s.deps.DB.DeleteOAuthState(stateID, sessionID(r))
+		}
+		if a.Enabled && connectionChanged {
+			s.deps.Scheduler.EnqueueAccount(a.ID, true)
 		}
 		if r.FormValue("submit_action") == "test" {
 			redirectFlash(w, r, "/accounts", "连接成功，账号已保存")
 		} else {
-			http.Redirect(w, r, "/accounts", http.StatusFound)
+			http.Redirect(w, r, webPath("/accounts"), http.StatusFound)
 		}
 		return
 	}
@@ -606,6 +764,7 @@ func (s *Server) renderAccountForm(w http.ResponseWriter, r *http.Request, accou
 	s.render(w, r, "account_form.html", pageData{
 		"CSRF": s.csrf(r), "Presets": presets, "Proxies": s.proxiesForForm(),
 		"Error": errMsg, "Account": account, "IsNew": isNew,
+		"OAuthState":         r.FormValue("oauth_state"),
 		"HasOAuthCredential": account != nil && account.AuthType == "oauth2" && len(account.SecretBlob) > 0,
 	})
 }
@@ -619,7 +778,7 @@ func (s *Server) consumeOAuthFormState(r *http.Request, account *storage.Account
 	if id == "" {
 		return nil, fmt.Errorf("请先完成 Microsoft OAuth2 授权")
 	}
-	state, err := s.deps.DB.ConsumeOAuthState(id, sessionID(r), "microsoft", account.Email)
+	state, err := s.deps.DB.ReadAuthorizedOAuthState(id, sessionID(r), "microsoft", account.Email)
 	if err != nil {
 		return nil, fmt.Errorf("OAuth2 授权状态无效或已过期: %w", err)
 	}
@@ -638,7 +797,11 @@ func (s *Server) oauthAccessToken(blob []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return cred.AccessToken, nil
+	fresh, _, err := oauth.NewMicrosoftClient(s.deps.Cfg.MicrosoftClientID).RefreshIfNeeded(context.Background(), cred)
+	if err != nil {
+		return "", err
+	}
+	return fresh.AccessToken, nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
@@ -769,9 +932,17 @@ func (s *Server) handleAccountDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = r.ParseForm()
-	id, _ := strconv.ParseInt(r.FormValue("id"), 10, 64)
-	_ = s.deps.DB.DeleteAccount(id)
-	http.Redirect(w, r, "/accounts", http.StatusFound)
+	id, err := strconv.ParseInt(r.FormValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		redirectFlash(w, r, "/accounts", "账号参数无效")
+		return
+	}
+	s.deps.Scheduler.InvalidateAccount(id)
+	if err := s.deps.DB.DeleteAccount(id); err != nil {
+		redirectFlash(w, r, "/accounts", "删除账号失败："+err.Error())
+		return
+	}
+	redirectFlash(w, r, "/accounts", "账号已删除")
 }
 
 func (s *Server) handleAccountToggle(w http.ResponseWriter, r *http.Request) {
@@ -782,7 +953,11 @@ func (s *Server) handleAccountToggle(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
 	id, _ := strconv.ParseInt(r.FormValue("id"), 10, 64)
 	acc, err := s.deps.DB.GetAccount(id)
-	if err != nil || acc == nil {
+	if err != nil {
+		redirectFlash(w, r, "/accounts", "读取账号失败："+err.Error())
+		return
+	}
+	if acc == nil {
 		http.NotFound(w, r)
 		return
 	}
@@ -792,11 +967,15 @@ func (s *Server) handleAccountToggle(w http.ResponseWriter, r *http.Request) {
 	} else {
 		acc.State = "IDLE_LOCAL"
 	}
-	_ = s.deps.DB.UpdateAccount(acc)
+	s.deps.Scheduler.InvalidateAccount(acc.ID)
+	if err := s.deps.DB.UpdateAccount(acc); err != nil {
+		redirectFlash(w, r, "/accounts", "更新账号状态失败："+err.Error())
+		return
+	}
 	if acc.Enabled {
 		s.deps.Scheduler.EnqueueAccount(acc.ID, true)
 	}
-	http.Redirect(w, r, "/accounts", http.StatusFound)
+	redirectFlash(w, r, "/accounts", "账号状态已更新")
 }
 
 func (s *Server) handleAccountRefresh(w http.ResponseWriter, r *http.Request) {
@@ -875,13 +1054,26 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 	if page < 1 {
 		page = 1
 	}
+	accs, _ := s.deps.DB.ListAccounts()
+	var selectedAccount *storage.Account
+	if accountID > 0 {
+		for i := range accs {
+			if accs[i].ID == accountID {
+				selectedAccount = &accs[i]
+				break
+			}
+		}
+		if selectedAccount == nil {
+			accountID = 0
+		}
+	}
 	// Auto-refresh once when landing on the first page (skip pagination/filter navigations
 	// that carry a page param, to avoid re-queueing on every click).
 	if page == 1 && r.URL.Query().Get("page") == "" {
 		if accountID > 0 {
 			s.deps.Scheduler.EnqueueAccount(accountID, false)
 		} else {
-			_, _ = s.deps.Scheduler.EnqueueAllEnabled()
+			_, _ = s.deps.Scheduler.EnqueueAllEnabled(false)
 		}
 	}
 	const pageSize = 50
@@ -895,32 +1087,41 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 	if hasNext {
 		msgs = msgs[:pageSize]
 	}
+	messageIDs := make([]int64, 0, len(msgs))
+	for i := range msgs {
+		messageIDs = append(messageIDs, msgs[i].ID)
+	}
+	otpByMessage, err := s.deps.DB.ListOTPCandidates(messageIDs)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	for i := range msgs {
 		if len(msgs[i].SubjectBlob) > 0 {
 			if subj, err := s.deps.Secrets.DecryptString(msgs[i].SubjectBlob); err == nil {
 				msgs[i].Subject = message.DecodeMIMEWord(subj)
 			}
 		}
-		if len(msgs[i].BodyBlob) > 0 {
-			if body, bodyErr := s.deps.Secrets.DecryptString(msgs[i].BodyBlob); bodyErr == nil {
-				msgs[i].Body = message.CleanText(body)
-				candidates := otp.Extract(msgs[i].Subject, msgs[i].Body)
-				for _, candidate := range candidates {
-					msgs[i].OTPs = append(msgs[i].OTPs, storage.OTPCandidate{Value: candidate.Value, Kind: candidate.Kind, Confidence: candidate.Confidence, Rule: candidate.Rule})
-				}
+		for _, candidate := range otpByMessage[msgs[i].ID] {
+			if value, decryptErr := s.deps.Secrets.DecryptString(candidate.ValueBlob); decryptErr == nil {
+				candidate.Value = value
+				msgs[i].OTPs = append(msgs[i].OTPs, candidate)
 			}
 		}
 	}
-	accs, _ := s.deps.DB.ListAccounts()
 	s.render(w, r, "inbox.html", pageData{
-		"CSRF":      s.csrf(r),
-		"Messages":  msgs,
-		"Accounts":  accs,
-		"AccountID": accountID,
-		"OnlyOTP":   onlyOTP,
-		"Page":      page,
-		"HasNext":   hasNext,
-		"HasPrev":   page > 1,
+		"CSRF":              s.csrf(r),
+		"Messages":          msgs,
+		"Accounts":          accs,
+		"SidebarAccounts":   accs,
+		"HasAccounts":       len(accs) > 0,
+		"AccountID":         accountID,
+		"SelectedAccount":   selectedAccount,
+		"SelectedAccountID": accountID,
+		"OnlyOTP":           onlyOTP,
+		"Page":              page,
+		"HasNext":           hasNext,
+		"HasPrev":           page > 1,
 	})
 }
 
@@ -945,12 +1146,14 @@ func (s *Server) handleMessageView(w http.ResponseWriter, r *http.Request) {
 		otps = append(otps, storage.OTPCandidate{Value: candidate.Value, Kind: candidate.Kind, Confidence: candidate.Confidence, Rule: candidate.Rule})
 	}
 	msg.OTPs = otps
-	s.render(w, r, "message.html", pageData{"CSRF": s.csrf(r), "Message": msg, "HasHTML": hasHTML})
+	s.render(w, r, "message.html", pageData{
+		"CSRF": s.csrf(r), "Message": msg, "HasHTML": hasHTML,
+		"SelectedAccountID": msg.AccountID,
+	})
 }
 
-// handleMessageRaw serves the sanitized HTML body of a message for rendering
-// inside a sandboxed iframe. By default remote content (tracking pixels) is
-// blocked; ?remote=1 opts in to loading external images for this view only.
+// handleMessageRaw serves sanitized HTML inside a sandboxed iframe. Remote
+// images are displayed by default; scripts, forms and referrer data stay blocked.
 func (s *Server) handleMessageRaw(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)
 	msg, err := s.deps.DB.GetMessage(id)
@@ -967,15 +1170,10 @@ func (s *Server) handleMessageRaw(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "decrypt error", http.StatusInternalServerError)
 		return
 	}
-	blockRemote := r.URL.Query().Get("remote") != "1"
-	safe := message.SanitizeHTML(raw, blockRemote)
+	safe := message.SanitizeHTML(raw, false)
 
-	// Strict CSP: no scripts at all; images/styles inline or (optionally) remote.
-	imgSrc := "'self' data:"
-	if !blockRemote {
-		imgSrc = "'self' data: https: http:"
-	}
-	csp := "default-src 'none'; img-src " + imgSrc + "; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'"
+	// Strict CSP: scripts/forms stay disabled while remote mail images can load.
+	csp := "default-src 'none'; img-src 'self' data: https: http:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'"
 	w.Header().Set("Content-Security-Policy", csp)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
@@ -995,7 +1193,7 @@ func (s *Server) handleInboxRefresh(w http.ResponseWriter, r *http.Request) {
 		redirectFlash(w, r, "/inbox?account="+strconv.FormatInt(accountID, 10), "已排队刷新该账号邮件")
 		return
 	}
-	n, _ := s.deps.Scheduler.EnqueueAllEnabled()
+	n, _ := s.deps.Scheduler.EnqueueAllEnabled(true)
 	redirectFlash(w, r, "/inbox", "已排队刷新 "+strconv.Itoa(n)+" 个启用账号")
 }
 
@@ -1003,10 +1201,11 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		_ = r.ParseForm()
 		keys := []string{
-			"retention_days", "fetch_workers", "background_poll_enabled",
+			"retention_days", "fetch_workers",
 			"background_poll_interval_m", "fetch_timeout_sec", "max_messages_per_fetch",
 			"initial_sync_max_messages", "body_max_bytes",
 		}
+		values := make(map[string]string, len(keys)+1)
 		for _, k := range keys {
 			if v := r.FormValue(k); v != "" {
 				// clamp workers
@@ -1028,14 +1227,18 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 						v = "60"
 					}
 				}
-				_ = s.deps.DB.SetSetting(k, v)
+				values[k] = v
 			}
 		}
 		// checkbox
 		if r.FormValue("background_poll_enabled") == "1" {
-			_ = s.deps.DB.SetSetting("background_poll_enabled", "true")
+			values["background_poll_enabled"] = "true"
 		} else {
-			_ = s.deps.DB.SetSetting("background_poll_enabled", "false")
+			values["background_poll_enabled"] = "false"
+		}
+		if err := s.deps.DB.SetSettings(values); err != nil {
+			redirectFlash(w, r, "/settings", "保存设置失败："+err.Error())
+			return
 		}
 		redirectFlash(w, r, "/settings", "设置已保存（并发数与后台轮询会立即对后续任务生效）")
 		return
@@ -1069,9 +1272,21 @@ func (s *Server) handleMessageDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = r.ParseForm()
-	id, _ := strconv.ParseInt(r.FormValue("id"), 10, 64)
-	_ = s.deps.DB.DeleteMessage(id)
-	redirectFlash(w, r, "/inbox", "邮件已删除")
+	id, err := strconv.ParseInt(r.FormValue("id"), 10, 64)
+	accountID, _ := strconv.ParseInt(r.FormValue("account"), 10, 64)
+	target := "/inbox"
+	if accountID > 0 {
+		target += "?account=" + strconv.FormatInt(accountID, 10)
+	}
+	if err != nil || id <= 0 {
+		redirectFlash(w, r, target, "邮件参数无效")
+		return
+	}
+	if err := s.deps.DB.DeleteMessage(id); err != nil {
+		redirectFlash(w, r, target, "删除邮件失败："+err.Error())
+		return
+	}
+	redirectFlash(w, r, target, "邮件已删除")
 }
 
 func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {

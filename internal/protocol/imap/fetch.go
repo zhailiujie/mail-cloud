@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
@@ -52,8 +53,11 @@ type FetchedMessage struct {
 
 // FetchResult is the outcome of one short session.
 type FetchResult struct {
-	Messages    []FetchedMessage
-	UIDValidity uint32
+	Messages       []FetchedMessage
+	UIDValidity    uint32
+	ResetCursor    bool
+	EmptyCursorUID uint32 // safe baseline when an initial/reset scan returns no messages
+	HasMore        bool   // another bounded batch is immediately available
 }
 
 // FetchNew connects, pulls UIDs > lastUID (or initial window), disconnects.
@@ -91,32 +95,39 @@ func FetchNew(conn AccountConn, folder string, uidValidity uint32, lastUID uint3
 	}
 	uv := sel.UIDValidity
 
+	resetCursor := uidValidity == 0 || uv != uidValidity
 	if uidValidity != 0 && uv != uidValidity {
 		lastUID = 0
 		initial = true
 	}
 
-	res := &FetchResult{UIDValidity: uv}
+	res := &FetchResult{UIDValidity: uv, ResetCursor: resetCursor}
+	if resetCursor && sel.UIDNext > 0 {
+		res.EmptyCursorUID = uint32(sel.UIDNext - 1)
+	}
 	if sel.NumMessages == 0 {
 		return res, nil
 	}
 
 	var uids []imap.UID
 	if lastUID == 0 {
-		all, err := searchAllUIDs(c)
+		criteria := &imap.SearchCriteria{}
+		if initial {
+			// Initial and UIDVALIDITY-reset scans only look back 24 hours.
+			criteria.Since = time.Now().UTC().Add(-24 * time.Hour)
+		}
+		all, err := searchUIDs(c, criteria)
 		if err != nil {
 			return nil, err
 		}
 		if len(all) == 0 {
 			return res, nil
 		}
-		if initial && initialMax > 0 && len(all) > initialMax {
-			all = all[len(all)-initialMax:]
+		limit := maxPerFetch
+		if initial && initialMax > 0 {
+			limit = initialMax
 		}
-		if len(all) > maxPerFetch {
-			all = all[len(all)-maxPerFetch:]
-		}
-		uids = all
+		uids, res.HasMore = boundedNewestBatch(all, limit, maxPerFetch)
 	} else {
 		found, err := searchUIDFrom(c, lastUID+1)
 		if err != nil {
@@ -126,6 +137,7 @@ func FetchNew(conn AccountConn, folder string, uidValidity uint32, lastUID uint3
 			return res, nil
 		}
 		if len(found) > maxPerFetch {
+			res.HasMore = true
 			found = found[:maxPerFetch]
 		}
 		uids = found
@@ -136,11 +148,12 @@ func FetchNew(conn AccountConn, folder string, uidValidity uint32, lastUID uint3
 	}
 
 	uidSet := imap.UIDSetNum(uids...)
+	rawLimit := bodyMax + 128*1024 // MIME headers/boundaries plus configured body budget
 	fetchOpts := &imap.FetchOptions{
 		Envelope: true,
 		UID:      true,
 		BodySection: []*imap.FetchItemBodySection{
-			{Peek: true},
+			{Peek: true, Partial: &imap.SectionPartial{Offset: 0, Size: int64(rawLimit + 1)}},
 		},
 	}
 
@@ -151,6 +164,12 @@ func FetchNew(conn AccountConn, folder string, uidValidity uint32, lastUID uint3
 
 	for _, msg := range messages {
 		fm := convertMessage(msg, folder, uv, bodyMax)
+		for _, sec := range msg.BodySection {
+			if len(sec.Bytes) > rawLimit {
+				fm.Truncated = true
+				break
+			}
+		}
 		res.Messages = append(res.Messages, fm)
 	}
 	return res, nil
@@ -243,12 +262,27 @@ func dialRaw(ctx context.Context, addr string, px *proxy.Config, timeout time.Du
 	return d.DialContext(ctx, "tcp", addr)
 }
 
-func searchAllUIDs(c *imapclient.Client) ([]imap.UID, error) {
-	data, err := c.UIDSearch(&imap.SearchCriteria{}, nil).Wait()
+func searchUIDs(c *imapclient.Client, criteria *imap.SearchCriteria) ([]imap.UID, error) {
+	data, err := c.UIDSearch(criteria, nil).Wait()
 	if err != nil {
 		return nil, err
 	}
 	return data.AllUIDs(), nil
+}
+
+func newestUIDs(uids []imap.UID, limit int) []imap.UID {
+	if limit > 0 && len(uids) > limit {
+		return uids[len(uids)-limit:]
+	}
+	return uids
+}
+
+func boundedNewestBatch(uids []imap.UID, windowLimit, batchLimit int) ([]imap.UID, bool) {
+	window := newestUIDs(uids, windowLimit)
+	if batchLimit > 0 && len(window) > batchLimit {
+		return window[:batchLimit], true
+	}
+	return window, false
 }
 
 func searchUIDFrom(c *imapclient.Client, from uint32) ([]imap.UID, error) {
@@ -335,10 +369,7 @@ func extractText(raw []byte, bodyMax int) extractedBody {
 	mr, createErr := mail.CreateReader(strings.NewReader(string(raw)))
 	if mr == nil {
 		s := string(raw)
-		trunc := false
-		if len(s) > bodyMax {
-			s, trunc = s[:bodyMax], true
-		}
+		s, trunc := truncateUTF8(s, bodyMax)
 		return extractedBody{Text: s, Truncated: trunc, ParseErr: true}
 	}
 	defer mr.Close()
@@ -351,6 +382,7 @@ func extractText(raw []byte, bodyMax int) extractedBody {
 	}
 
 	var plainBodies, htmlTextBodies, htmlRaw []string
+	partTruncated := false
 	parseErr := createErr != nil && !gomessage.IsUnknownCharset(createErr)
 	for {
 		p, err := mr.NextPart()
@@ -391,30 +423,30 @@ func extractText(raw []byte, bodyMax int) extractedBody {
 			switch {
 			case strings.HasPrefix(strings.ToLower(ct), "text/plain"):
 				s := string(b)
-				if len(s) > bodyMax {
-					s = s[:bodyMax]
+				if clipped, truncated := truncateUTF8(s, bodyMax); truncated {
+					s = clipped
+					partTruncated = true
 				}
 				plainBodies = append(plainBodies, message.CleanText(s))
 			case isHTML:
 				full := string(b)
-				if len(full) > htmlMax {
-					full = full[:htmlMax]
+				if clipped, truncated := truncateUTF8(full, htmlMax); truncated {
+					full = clipped
+					partTruncated = true
 				}
 				htmlRaw = append(htmlRaw, full)
 				textPart := full
-				if len(textPart) > bodyMax {
-					textPart = textPart[:bodyMax]
-				}
+				textPart, _ = truncateUTF8(textPart, bodyMax)
 				htmlTextBodies = append(htmlTextBodies, message.CleanText(message.HTMLToText(textPart)))
 			}
 		case *mail.AttachmentHeader:
 			_, _ = io.Copy(io.Discard, p.Body)
 		}
 	}
-	out := extractedBody{ParseErr: parseErr}
+	out := extractedBody{ParseErr: parseErr, Truncated: partTruncated}
 	out.Text = chooseBody(append(plainBodies, htmlTextBodies...))
-	if len(out.Text) > bodyMax {
-		out.Text, out.Truncated = out.Text[:bodyMax], true
+	if clipped, truncated := truncateUTF8(out.Text, bodyMax); truncated {
+		out.Text, out.Truncated = clipped, true
 	}
 	// Pick the longest HTML part as the primary renderable body.
 	for _, h := range htmlRaw {
@@ -423,6 +455,20 @@ func extractText(raw []byte, bodyMax int) extractedBody {
 		}
 	}
 	return out
+}
+
+func truncateUTF8(s string, maxBytes int) (string, bool) {
+	if maxBytes < 0 {
+		maxBytes = 0
+	}
+	if len(s) <= maxBytes {
+		return s, false
+	}
+	cut := maxBytes
+	for cut > 0 && cut < len(s) && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut], true
 }
 
 func chooseBody(candidates []string) string {

@@ -72,27 +72,31 @@ func (db *DB) MarkOAuthStateFailed(id, message string) error {
 	})
 }
 
-func (db *DB) ConsumeOAuthState(id, sessionID, provider, email string) (*OAuthState, error) {
-	var state *OAuthState
-	err := db.WithWrite(func(tx *sql.Tx) error {
-		row := tx.QueryRow(`SELECT id, session_id, provider, email, secret_blob, status,
-			error_message, interval_sec, last_poll_at, expires_at, created_at, updated_at
-			FROM oauth_states WHERE id=? AND session_id=? AND provider=? AND email=?`,
-			id, sessionID, provider, email)
-		var err error
-		state, err = scanOAuthState(row)
-		if err != nil {
-			return err
-		}
-		if state.Status != "authorized" {
-			return errors.New("OAuth authorization is not complete")
-		}
-		if _, err := tx.Exec(`DELETE FROM oauth_states WHERE id=?`, id); err != nil {
-			return err
-		}
-		return nil
+// ReadAuthorizedOAuthState validates an OAuth result without consuming it.
+// Callers delete it only after the account change has been committed.
+func (db *DB) ReadAuthorizedOAuthState(id, sessionID, provider, email string) (*OAuthState, error) {
+	row := db.sql.QueryRow(`SELECT id, session_id, provider, email, secret_blob, status,
+		error_message, interval_sec, last_poll_at, expires_at, created_at, updated_at
+		FROM oauth_states WHERE id=? AND session_id=? AND provider=? AND email=?`,
+		id, sessionID, provider, email)
+	state, err := scanOAuthState(row)
+	if err != nil || state == nil {
+		return state, err
+	}
+	if state.Status != "authorized" {
+		return nil, errors.New("OAuth authorization is not complete")
+	}
+	if expires, err := time.Parse(time.RFC3339, state.ExpiresAt); err != nil || time.Now().UTC().After(expires) {
+		return nil, errors.New("OAuth authorization has expired")
+	}
+	return state, nil
+}
+
+func (db *DB) DeleteOAuthState(id, sessionID string) error {
+	return db.WithWrite(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`DELETE FROM oauth_states WHERE id=? AND session_id=?`, id, sessionID)
+		return err
 	})
-	return state, err
 }
 
 func (db *DB) CleanupOAuthStates() error {

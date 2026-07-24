@@ -2,6 +2,8 @@ package storage
 
 import (
 	"database/sql"
+	"fmt"
+	"strings"
 	"time"
 )
 
@@ -42,6 +44,35 @@ func (db *DB) InsertMessageWithOTPs(msg *Message, otps []OTPCandidate) (int64, b
 		return nil
 	})
 	return id, inserted, err
+}
+
+// ListOTPCandidates returns stored candidates grouped by message ID.
+func (db *DB) ListOTPCandidates(messageIDs []int64) (map[int64][]OTPCandidate, error) {
+	out := make(map[int64][]OTPCandidate, len(messageIDs))
+	if len(messageIDs) == 0 {
+		return out, nil
+	}
+	placeholders := make([]string, len(messageIDs))
+	args := make([]any, len(messageIDs))
+	for i, id := range messageIDs {
+		placeholders[i] = "?"
+		args[i] = id
+	}
+	rows, err := db.sql.Query(fmt.Sprintf(`SELECT message_id, value_blob, kind, confidence, rule
+		FROM otp_candidates WHERE message_id IN (%s) ORDER BY id`, strings.Join(placeholders, ",")), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var messageID int64
+		var candidate OTPCandidate
+		if err := rows.Scan(&messageID, &candidate.ValueBlob, &candidate.Kind, &candidate.Confidence, &candidate.Rule); err != nil {
+			return nil, err
+		}
+		out[messageID] = append(out[messageID], candidate)
+	}
+	return out, rows.Err()
 }
 
 // ListMessages returns recent messages with optional filters.

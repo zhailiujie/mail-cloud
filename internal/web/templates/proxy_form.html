@@ -3,30 +3,20 @@
 <head>
   <meta charset="utf-8">
   <title>{{if .IsNew}}新建{{else}}编辑{{end}}代理 · mail-cloud</title>
-  <link rel="icon" href="/static/favicon.ico" type="image/x-icon">
-  <link rel="stylesheet" href="/static/style.css">
-  <script src="/static/theme.js"></script>
+  <link rel="icon" href="/mail/static/favicon.ico?v=2" type="image/x-icon">
+  <link rel="stylesheet" href="/mail/static/style.css">
+  <script src="/mail/static/theme.js"></script>
 </head>
 <body>
 <div class="layout">
-  <aside class="sidebar">
-    <div class="brand">
-      <div class="brand-icon">✉</div>
-      <a href="/inbox">mail-cloud</a>
-    </div>
-    <nav>
-      <a href="/accounts"><span class="nav-icon">◎</span>账号</a>
-      <a href="/inbox"><span class="nav-icon">✉</span>收件箱</a>
-      <a href="/events"><span class="nav-icon">◷</span>日志</a>
-    </nav>
-  </aside>
+  {{template "mailboxSidebar" .}}
   <div class="main">
     <div class="topbar">
       <h1>{{if .IsNew}}新建 SOCKS5 代理{{else}}编辑代理{{end}}</h1>
-      {{template "appActions" "settings"}}
+      {{template "appActions" .}}
     </div>
     <div class="content narrow">
-      <a class="back" href="/settings">← 返回设置</a>
+      <a class="back" href="/mail/settings">← 返回设置</a>
       {{if .Error}}<div class="alert">{{.Error}}</div>{{end}}
       <form method="post" class="form">
         <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -39,7 +29,7 @@
         </div>
         <div style="display:flex;gap:0.75rem;margin-top:1rem">
           <button type="submit">保存</button>
-          <a class="btn secondary" href="/settings">取消</a>
+          <a class="btn secondary" href="/mail/settings">取消</a>
         </div>
       </form>
     </div>

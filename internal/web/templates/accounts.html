@@ -2,36 +2,27 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>账号 · mail-cloud</title>
-  <link rel="icon" href="/static/favicon.ico" type="image/x-icon">
-  <link rel="stylesheet" href="/static/style.css">
-  <script src="/static/theme.js"></script>
+  <link rel="icon" href="/mail/static/favicon.ico?v=2" type="image/x-icon">
+  <link rel="stylesheet" href="/mail/static/style.css">
+  <script src="/mail/static/theme.js"></script>
 </head>
 <body>
 <div class="layout">
-  <aside class="sidebar">
-    <div class="brand">
-      <div class="brand-icon">✉</div>
-      <a href="/inbox">mail-cloud</a>
-    </div>
-    <nav>
-      <a href="/accounts" class="active"><span class="nav-icon">◎</span>账号</a>
-      <a href="/inbox"><span class="nav-icon">✉</span>收件箱</a>
-      <a href="/events"><span class="nav-icon">◷</span>日志</a>
-    </nav>
-  </aside>
+  {{template "mailboxSidebar" .}}
   <div class="main">
     <div class="topbar">
       <h1>账号</h1>
-      {{template "appActions" ""}}
+      {{template "appActions" .}}
     </div>
-    <div class="content">
-      {{if .Flash}}<div class="flash">{{.Flash}}</div>{{end}}
+    <div class="content workspace-content">
+      {{template "flashToast" .}}
       <div class="page-toolbar page-toolbar--end">
-        <a class="btn" href="/accounts/new">+ 添加账号</a>
+        <a class="btn" href="/mail/accounts/new">+ 添加账号</a>
       </div>
       <div class="table-wrap">
-        <table>
+        <table class="accounts-table">
           <thead>
             <tr><th>邮箱</th><th>供应商</th><th>启用</th><th>状态</th><th>上次成功</th><th>错误</th><th>操作</th></tr>
           </thead>
@@ -46,23 +37,23 @@
               <td class="err">{{.LastErrorCode}}</td>
               <td>
                 <div class="actions">
-                  <form method="post" action="/accounts/refresh" class="inline">
+                  <form method="post" action="/mail/accounts/refresh" class="inline">
                     <input type="hidden" name="csrf" value="{{$.CSRF}}">
                     <input type="hidden" name="id" value="{{.ID}}">
                     <button type="submit" class="secondary sm">刷新</button>
                   </form>
-                  <form method="post" action="/accounts/test" class="inline">
+                  <form method="post" action="/mail/accounts/test" class="inline">
                     <input type="hidden" name="csrf" value="{{$.CSRF}}">
                     <input type="hidden" name="id" value="{{.ID}}">
                     <button type="submit" class="secondary sm">测试</button>
                   </form>
-                  <form method="post" action="/accounts/toggle" class="inline">
+                  <form method="post" action="/mail/accounts/toggle" class="inline">
                     <input type="hidden" name="csrf" value="{{$.CSRF}}">
                     <input type="hidden" name="id" value="{{.ID}}">
                     <button type="submit" class="secondary sm">{{if .Enabled}}停用{{else}}启用{{end}}</button>
                   </form>
-                  <a class="btn secondary sm" href="/accounts/edit?id={{.ID}}">编辑</a>
-                  <form method="post" action="/accounts/delete" class="inline" onsubmit="return confirm('确认删除？')">
+                  <a class="btn secondary sm" href="/mail/accounts/edit?id={{.ID}}">编辑</a>
+                  <form method="post" action="/mail/accounts/delete" class="inline" onsubmit="return confirm('确认删除？')">
                     <input type="hidden" name="csrf" value="{{$.CSRF}}">
                     <input type="hidden" name="id" value="{{.ID}}">
                     <button type="submit" class="danger sm">删除</button>

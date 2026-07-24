@@ -69,10 +69,16 @@ func (c Config) DialContext(ctx context.Context, network, address string) (net.C
 		c   net.Conn
 		err error
 	}
-	ch := make(chan result, 1)
+	ch := make(chan result)
 	go func() {
 		c2, err := d.Dial(network, address)
-		ch <- result{c2, err}
+		select {
+		case ch <- result{c2, err}:
+		case <-ctx.Done():
+			if c2 != nil {
+				_ = c2.Close()
+			}
+		}
 	}()
 	select {
 	case <-ctx.Done():

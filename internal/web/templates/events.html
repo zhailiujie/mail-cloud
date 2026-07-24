@@ -2,30 +2,21 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>日志 · mail-cloud</title>
-  <link rel="icon" href="/static/favicon.ico" type="image/x-icon">
-  <link rel="stylesheet" href="/static/style.css">
-  <script src="/static/theme.js"></script>
+  <link rel="icon" href="/mail/static/favicon.ico?v=2" type="image/x-icon">
+  <link rel="stylesheet" href="/mail/static/style.css">
+  <script src="/mail/static/theme.js"></script>
 </head>
 <body>
 <div class="layout">
-  <aside class="sidebar">
-    <div class="brand">
-      <div class="brand-icon">✉</div>
-      <a href="/inbox">mail-cloud</a>
-    </div>
-    <nav>
-      <a href="/accounts"><span class="nav-icon">◎</span>账号</a>
-      <a href="/inbox"><span class="nav-icon">✉</span>收件箱</a>
-      <a href="/events" class="active"><span class="nav-icon">◷</span>日志</a>
-    </nav>
-  </aside>
+  {{template "mailboxSidebar" .}}
   <div class="main">
     <div class="topbar">
       <h1>系统日志</h1>
-      {{template "appActions" ""}}
+      {{template "appActions" .}}
     </div>
-    <div class="content">
+    <div class="content workspace-content">
       <div class="filters" style="margin-bottom:1.25rem">
         <select id="level-filter" onchange="filterEvents()">
           <option value="">全部级别</option>
@@ -35,7 +26,7 @@
         </select>
       </div>
       <div class="table-wrap">
-        <table>
+        <table class="events-table">
           <thead><tr><th>时间</th><th>级别</th><th>代码</th><th>内容</th></tr></thead>
           <tbody id="events-body">
           {{range .Events}}

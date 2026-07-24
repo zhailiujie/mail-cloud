@@ -19,10 +19,11 @@ const (
 )
 
 var (
-	ErrAuthorizationPending = errors.New("authorization pending")
-	ErrSlowDown             = errors.New("authorization polling too quickly")
-	ErrAuthorizationDenied  = errors.New("authorization denied")
-	ErrDeviceCodeExpired    = errors.New("device code expired")
+	ErrAuthorizationPending    = errors.New("authorization pending")
+	ErrSlowDown                = errors.New("authorization polling too quickly")
+	ErrAuthorizationDenied     = errors.New("authorization denied")
+	ErrDeviceCodeExpired       = errors.New("device code expired")
+	ErrReauthorizationRequired = errors.New("microsoft OAuth reauthorization required")
 )
 
 // Credential is the encrypted-at-rest OAuth material stored for an account.
@@ -191,6 +192,9 @@ func (c *Client) requestToken(ctx context.Context, values url.Values, previousRe
 	if token.AccessToken == "" || token.RefreshToken == "" {
 		return nil, errors.New("microsoft token response is incomplete")
 	}
+	if token.ExpiresIn <= 0 {
+		return nil, errors.New("microsoft token response has invalid expires_in")
+	}
 	if token.TokenType == "" {
 		token.TokenType = "Bearer"
 	}
@@ -246,6 +250,12 @@ func parseOAuthError(body []byte, status int) error {
 		return ErrAuthorizationDenied
 	case "expired_token", "bad_verification_code":
 		return ErrDeviceCodeExpired
+	case "invalid_grant", "interaction_required", "consent_required":
+		description := strings.TrimSpace(response.ErrorDescription)
+		if description == "" {
+			description = response.Error
+		}
+		return fmt.Errorf("%w: %s", ErrReauthorizationRequired, description)
 	}
 	description := strings.TrimSpace(response.ErrorDescription)
 	if description == "" {

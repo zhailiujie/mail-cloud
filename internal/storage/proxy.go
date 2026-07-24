@@ -90,13 +90,21 @@ func (db *DB) UpdateProxyProfile(p *ProxyProfile) error {
 // DeleteProxyProfile removes a profile and clears references.
 func (db *DB) DeleteProxyProfile(id int64) error {
 	return db.WithWrite(func(tx *sql.Tx) error {
-		_, _ = tx.Exec(`UPDATE accounts SET proxy_profile_id=NULL, proxy_mode='inherit' WHERE proxy_profile_id=?`, id)
-		_, _ = tx.Exec(`DELETE FROM provider_proxy_map WHERE proxy_profile_id=?`, id)
+		if _, err := tx.Exec(`UPDATE accounts SET proxy_profile_id=NULL, proxy_mode='inherit' WHERE proxy_profile_id=?`, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM provider_proxy_map WHERE proxy_profile_id=?`, id); err != nil {
+			return err
+		}
 		// clear global if matches
 		var g string
-		_ = tx.QueryRow(`SELECT value FROM settings WHERE key='global_proxy_profile_id'`).Scan(&g)
+		if err := tx.QueryRow(`SELECT value FROM settings WHERE key='global_proxy_profile_id'`).Scan(&g); err != nil && err != sql.ErrNoRows {
+			return err
+		}
 		if g == strconv.FormatInt(id, 10) {
-			_, _ = tx.Exec(`UPDATE settings SET value='0' WHERE key='global_proxy_profile_id'`)
+			if _, err := tx.Exec(`UPDATE settings SET value='0' WHERE key='global_proxy_profile_id'`); err != nil {
+				return err
+			}
 		}
 		_, err := tx.Exec(`DELETE FROM proxy_profiles WHERE id=?`, id)
 		return err

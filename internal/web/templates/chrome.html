@@ -1,3 +1,10 @@
+{{define "brandMark"}}
+<svg viewBox="0 0 24 24" aria-hidden="true">
+  <rect x="5" y="7" width="14" height="10" rx="2"></rect>
+  <path d="m6 8 6 5 6-5"></path>
+</svg>
+{{end}}
+
 {{define "themeButton"}}
 <button class="icon-button theme-btn" type="button" onclick="toggleTheme()" aria-label="Toggle theme" title="Toggle theme">
   <svg class="theme-icon theme-icon--sun" viewBox="0 0 24 24" aria-hidden="true">
@@ -10,20 +17,88 @@
 </button>
 {{end}}
 
+{{define "flashToast"}}
+{{if .Flash}}
+<div class="msg-toast {{if .FlashError}}is-error{{else}}is-success{{end}}" role="status" aria-live="polite">
+  <span class="msg-toast-icon" aria-hidden="true">
+    {{if .FlashError}}
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="m9 9 6 6m0-6-6 6"></path></svg>
+    {{else}}
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="m8 12 2.6 2.6L16.5 9"></path></svg>
+    {{end}}
+  </span>
+  <span class="msg-toast-text">{{.Flash}}</span>
+</div>
+<script>
+(function () {
+  var toast = document.querySelector('.msg-toast');
+  if (!toast) return;
+  window.setTimeout(function () {
+    toast.classList.add('is-hiding');
+    window.setTimeout(function () { toast.remove(); }, 200);
+  }, 2000);
+}());
+</script>
+{{end}}
+{{end}}
+
+{{define "mailboxSidebar"}}
+<aside class="sidebar">
+  <div class="brand">
+    <div class="brand-icon">{{template "brandMark" .}}</div>
+    <a href="/mail/inbox" title="查看全部邮件">mail-cloud</a>
+  </div>
+  <div class="mailbox-nav" aria-label="邮箱账号">
+    <div class="mailbox-nav-label">邮箱账号</div>
+    {{range .SidebarAccounts}}
+    <a class="mailbox-account{{if eq $.SelectedAccountID .ID}} is-active{{end}}" href="/mail/inbox?account={{.ID}}" title="{{.Email}}">
+      <span class="account-status{{if .Enabled}} is-enabled{{end}}" aria-hidden="true"></span>
+      <span class="mailbox-account-copy">
+        <strong>{{if .DisplayName}}{{.DisplayName}}{{else}}{{.Email}}{{end}}</strong>
+        {{if .DisplayName}}<small>{{.Email}}</small>{{end}}
+      </span>
+    </a>
+    {{else}}
+    <div class="mailbox-empty">暂无账号</div>
+    {{end}}
+  </div>
+  <button class="sidebar-toggle" type="button" onclick="toggleSidebar()" aria-label="收起账号栏" aria-expanded="true" title="收起账号栏">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 7-5 5 5 5"></path></svg>
+  </button>
+</aside>
+{{end}}
+
 {{define "appActions"}}
 <div class="app-actions" aria-label="Application actions">
+  <a class="top-action-link{{if eq .ActiveSection "accounts"}} is-active{{end}}" href="/mail/accounts" aria-label="账号管理" title="账号管理">
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="8" r="3.5"></circle>
+      <path d="M5 20c.7-4 3-6 7-6s6.3 2 7 6"></path>
+    </svg>
+    <span>账号管理</span>
+  </a>
+  <a class="top-action-link{{if eq .ActiveSection "events"}} is-active{{end}}" href="/mail/events" aria-label="日志" title="日志">
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="12" r="9"></circle>
+      <path d="M12 7v5l3 2"></path>
+    </svg>
+    <span>日志</span>
+  </a>
   {{template "themeButton" .}}
-  <a class="icon-button{{if eq . "settings"}} is-active{{end}}" href="/settings" aria-label="Settings" title="Settings">
+  <a class="icon-button{{if eq .ActiveSection "settings"}} is-active{{end}}" href="/mail/settings" aria-label="Settings" title="Settings">
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <circle cx="12" cy="12" r="3"></circle>
       <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.09a2 2 0 0 1 1 1.74v.5a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.38a2 2 0 0 0-.73-2.73l-.15-.09a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2Z"></path>
     </svg>
   </a>
-  <a class="icon-button icon-button--logout" href="/logout" aria-label="Sign out" title="Sign out">
+  <form method="post" action="/mail/logout" class="inline">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <button class="icon-button icon-button--logout" type="submit" aria-label="Sign out" title="Sign out">
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <path d="M10 17l5-5-5-5M15 12H3"></path>
       <path d="M13 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"></path>
     </svg>
-  </a>
+    </button>
+  </form>
 </div>
 {{end}}

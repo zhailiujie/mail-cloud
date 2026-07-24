@@ -14,6 +14,8 @@ func accountStateText(state string) string {
 		return "稍后重试"
 	case "PROXY_ERROR":
 		return "代理错误"
+	case "STORAGE_ERROR":
+		return "存储异常，稍后重试"
 	case "DISABLED":
 		return "已停用"
 	case "":

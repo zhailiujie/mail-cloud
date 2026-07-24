@@ -13,7 +13,7 @@ import (
 
 func (s *Server) handleProxies(w http.ResponseWriter, r *http.Request) {
 	// Proxy management now lives under Settings.
-	http.Redirect(w, r, "/settings#socks5", http.StatusFound)
+	http.Redirect(w, r, webPath("/settings#socks5"), http.StatusFound)
 }
 
 func (s *Server) handleProxyNew(w http.ResponseWriter, r *http.Request) {
@@ -91,8 +91,15 @@ func (s *Server) handleProxyDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = r.ParseForm()
-	id, _ := strconv.ParseInt(r.FormValue("id"), 10, 64)
-	_ = s.deps.DB.DeleteProxyProfile(id)
+	id, err := strconv.ParseInt(r.FormValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		redirectFlash(w, r, "/settings#socks5", "代理参数无效")
+		return
+	}
+	if err := s.deps.DB.DeleteProxyProfile(id); err != nil {
+		redirectFlash(w, r, "/settings#socks5", "删除代理失败："+err.Error())
+		return
+	}
 	redirectFlash(w, r, "/settings#socks5", "代理已删除")
 }
 
@@ -146,7 +153,26 @@ func (s *Server) handleProxyGlobal(w http.ResponseWriter, r *http.Request) {
 	if id == "" {
 		id = "0"
 	}
-	_ = s.deps.DB.SetSetting("global_proxy_profile_id", id)
+	profileID, err := strconv.ParseInt(id, 10, 64)
+	if err != nil || profileID < 0 {
+		redirectFlash(w, r, "/settings#socks5", "默认代理参数无效")
+		return
+	}
+	if profileID > 0 {
+		profile, err := s.deps.DB.GetProxyProfile(profileID)
+		if err != nil {
+			redirectFlash(w, r, "/settings#socks5", "验证默认代理失败："+err.Error())
+			return
+		}
+		if profile == nil {
+			redirectFlash(w, r, "/settings#socks5", "所选默认代理不存在")
+			return
+		}
+	}
+	if err := s.deps.DB.SetSetting("global_proxy_profile_id", strconv.FormatInt(profileID, 10)); err != nil {
+		redirectFlash(w, r, "/settings#socks5", "保存默认代理失败："+err.Error())
+		return
+	}
 	redirectFlash(w, r, "/settings#socks5", "默认代理已保存")
 }
 

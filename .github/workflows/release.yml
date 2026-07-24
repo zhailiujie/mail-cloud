@@ -67,7 +67,7 @@ jobs:
 
           GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
             go build -trimpath -ldflags "-s -w -X main.version=$VERSION" \
-            -o "artifacts/mail-cloud-$VERSION-windows-amd64.exe" ./cmd/mail-cloud
+            -o "artifacts/mailCloud-$VERSION-windows-amd64.exe" ./cmd/mail-cloud
 
           linux_dir="mail-cloud-$VERSION-linux-amd64"
           mkdir -p "stage/$linux_dir"
@@ -81,7 +81,7 @@ jobs:
 
           (
             cd artifacts
-            sha256sum "mail-cloud-$VERSION-windows-amd64.exe" \
+            sha256sum "mailCloud-$VERSION-windows-amd64.exe" \
               "$linux_dir.tar.gz" > SHA256SUMS.txt
           )
 

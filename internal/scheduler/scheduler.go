@@ -1,8 +1,10 @@
 package scheduler
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math/rand"
@@ -32,7 +34,8 @@ type Scheduler struct {
 	mu           sync.Mutex
 	queue        []job
 	inflight     map[int64]bool
-	pendingAgain map[int64]bool // re-fetch after current inflight finishes
+	pendingAgain map[int64]bool   // explicit/manual or bounded-batch follow-up
+	accountEpoch map[int64]uint64 // invalidates work that captured old account settings
 	wake         chan struct{}
 
 	ctx    context.Context
@@ -59,8 +62,46 @@ func New(db *storage.DB, sec *secrets.Manager, log *slog.Logger, microsoftClient
 		microsoftClientID: clientID,
 		inflight:          make(map[int64]bool),
 		pendingAgain:      make(map[int64]bool),
+		accountEpoch:      make(map[int64]uint64),
 		wake:              make(chan struct{}, 1),
 	}
+}
+
+// InvalidateAccount cancels queued/follow-up work and prevents an in-flight
+// fetch from committing state after account settings change or deletion.
+func (s *Scheduler) InvalidateAccount(accountID int64) {
+	s.mu.Lock()
+	s.accountEpoch[accountID]++
+	delete(s.pendingAgain, accountID)
+	for i := 0; i < len(s.queue); {
+		if s.queue[i].accountID == accountID {
+			s.queue = append(s.queue[:i], s.queue[i+1:]...)
+			continue
+		}
+		i++
+	}
+	s.mu.Unlock()
+}
+
+func (s *Scheduler) epoch(accountID int64) uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.accountEpoch[accountID]
+}
+
+func (s *Scheduler) currentEpoch(accountID int64, epoch uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.accountEpoch[accountID] == epoch
+}
+
+func (s *Scheduler) commitIfCurrent(accountID int64, epoch uint64, fn func() error) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.accountEpoch[accountID] != epoch {
+		return false, nil
+	}
+	return true, fn()
 }
 
 // Start workers and optional background poller.
@@ -97,19 +138,23 @@ func (s *Scheduler) fetchWorkers() int {
 	return n
 }
 
-// EnqueueAccount queues a fetch. If already running, schedules another pass after it finishes.
-// Manual jobs are prioritized and can upgrade a queued background job.
+// EnqueueAccount queues a fetch. Manual jobs are prioritized and, unlike
+// background scans, request a follow-up when the account is already running.
 func (s *Scheduler) EnqueueAccount(accountID int64, manual bool) {
+	if !manual {
+		acc, err := s.db.GetAccount(accountID)
+		if err != nil || acc == nil || !acc.Enabled || acc.State == "AUTH_REQUIRED" ||
+			shouldDeferForBackoff(false, acc.NextPollAt, time.Now().UTC()) {
+			return
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if s.inflight[accountID] {
-		// Ensure a follow-up fetch after current job (manual preferred).
-		if manual || !s.pendingAgain[accountID] {
-			s.pendingAgain[accountID] = true
-		}
+		// Background scans do not need a redundant pass after the current fetch.
+		// Manual refreshes and bounded initial-sync batches explicitly set this flag.
 		if manual {
-			// mark pending as needing front-of-queue when re-enqueued
 			s.pendingAgain[accountID] = true
 		}
 		s.notify()
@@ -138,8 +183,8 @@ func (s *Scheduler) EnqueueAccount(accountID int64, manual bool) {
 	s.notify()
 }
 
-// EnqueueAllEnabled queues every enabled account (manual bulk refresh).
-func (s *Scheduler) EnqueueAllEnabled() (int, error) {
+// EnqueueAllEnabled queues every enabled account.
+func (s *Scheduler) EnqueueAllEnabled(manual bool) (int, error) {
 	accs, err := s.db.ListEnabledAccounts()
 	if err != nil {
 		return 0, err
@@ -149,7 +194,7 @@ func (s *Scheduler) EnqueueAllEnabled() (int, error) {
 		if a.State == "AUTH_REQUIRED" {
 			continue
 		}
-		s.EnqueueAccount(a.ID, true)
+		s.EnqueueAccount(a.ID, manual)
 		n++
 	}
 	return n, nil
@@ -222,29 +267,41 @@ func (s *Scheduler) runJob(j job) {
 	if err != nil || acc == nil {
 		return
 	}
+	epoch := s.epoch(acc.ID)
 	if !acc.Enabled {
-		_ = s.db.UpdateAccountState(acc.ID, "DISABLED", "", "")
+		s.updateStateIfCurrent(acc.ID, epoch, "DISABLED", "", "")
 		return
 	}
-	_ = s.db.UpdateAccountState(acc.ID, "FETCHING", "", "")
+	if shouldDeferForBackoff(j.manual, acc.NextPollAt, time.Now().UTC()) {
+		return
+	}
+	if !s.updateStateIfCurrent(acc.ID, epoch, "FETCHING", "", "") {
+		return
+	}
 
 	password, accessToken := "", ""
 	if len(acc.SecretBlob) > 0 {
 		plain, decErr := s.secrets.Decrypt(acc.SecretBlob)
 		if decErr != nil {
-			_ = s.db.UpdateAccountState(acc.ID, "AUTH_REQUIRED", "SECRET_DECRYPT", decErr.Error())
+			s.updateStateIfCurrent(acc.ID, epoch, "AUTH_REQUIRED", "SECRET_DECRYPT", decErr.Error())
 			return
 		}
 		if acc.AuthType == "oauth2" {
 			cred, decErr := oauth.DecodeCredential(plain)
 			if decErr != nil {
-				_ = s.db.UpdateAccountState(acc.ID, "AUTH_REQUIRED", "OAUTH_CREDENTIAL", decErr.Error())
+				s.updateStateIfCurrent(acc.ID, epoch, "AUTH_REQUIRED", "OAUTH_CREDENTIAL", decErr.Error())
 				return
 			}
 			client := oauth.NewMicrosoftClient(s.microsoftClientID)
 			fresh, changed, refErr := client.RefreshIfNeeded(s.ctx, cred)
 			if refErr != nil {
-				_ = s.db.UpdateAccountState(acc.ID, "AUTH_REQUIRED", "OAUTH_REFRESH", refErr.Error())
+				if errors.Is(refErr, oauth.ErrReauthorizationRequired) {
+					_, _ = s.commitIfCurrent(acc.ID, epoch, func() error {
+						return s.db.UpdateAccountState(acc.ID, "AUTH_REQUIRED", "OAUTH_REFRESH", refErr.Error())
+					})
+				} else {
+					s.markTemporaryFailureIfCurrent(acc, epoch, "BACKOFF", "OAUTH_REFRESH_TEMPORARY", refErr.Error())
+				}
 				return
 			}
 			cred = fresh
@@ -252,7 +309,13 @@ func (s *Scheduler) runJob(j job) {
 			if changed {
 				if b, e := oauth.EncodeCredential(cred); e == nil {
 					if eb, e := s.secrets.Encrypt(b); e == nil {
-						_ = s.db.UpdateAccountSecret(acc.ID, eb)
+						committed, updateErr := s.commitIfCurrent(acc.ID, epoch, func() error {
+							return s.db.UpdateAccountSecret(acc.ID, eb)
+						})
+						if updateErr != nil || !committed {
+							return
+						}
+						acc.SecretBlob = bytes.Clone(eb)
 					}
 				}
 			}
@@ -261,11 +324,11 @@ func (s *Scheduler) runJob(j job) {
 		}
 	}
 	if acc.AuthType == "oauth2" && accessToken == "" {
-		_ = s.db.UpdateAccountState(acc.ID, "AUTH_REQUIRED", "NO_SECRET", "missing OAuth credential")
+		s.updateStateIfCurrent(acc.ID, epoch, "AUTH_REQUIRED", "NO_SECRET", "missing OAuth credential")
 		return
 	}
 	if acc.AuthType != "oauth2" && password == "" {
-		_ = s.db.UpdateAccountState(acc.ID, "AUTH_REQUIRED", "NO_SECRET", "missing password")
+		s.updateStateIfCurrent(acc.ID, epoch, "AUTH_REQUIRED", "NO_SECRET", "missing password")
 		return
 	}
 
@@ -273,6 +336,26 @@ func (s *Scheduler) runJob(j job) {
 	bodyMax := s.db.GetSettingInt("body_max_bytes", 1<<20)
 	maxMsg := s.db.GetSettingInt("max_messages_per_fetch", 50)
 	initMax := s.db.GetSettingInt("initial_sync_max_messages", 100)
+	if timeoutSec < 10 {
+		timeoutSec = 10
+	} else if timeoutSec > 120 {
+		timeoutSec = 120
+	}
+	if bodyMax < 32*1024 {
+		bodyMax = 32 * 1024
+	} else if bodyMax > 1<<20 {
+		bodyMax = 1 << 20
+	}
+	if maxMsg < 1 {
+		maxMsg = 1
+	} else if maxMsg > 200 {
+		maxMsg = 200
+	}
+	if initMax < 1 {
+		initMax = 1
+	} else if initMax > 500 {
+		initMax = 500
+	}
 
 	cur, _ := s.db.GetCursor(acc.ID, "INBOX")
 	var uv uint32
@@ -281,12 +364,14 @@ func (s *Scheduler) runJob(j job) {
 	if cur != nil {
 		uv = cur.UIDValidity
 		lastUID = cur.LastUID
-		initial = lastUID == 0 && uv == 0
+		// A zero UID remains an initial scan even when UIDVALIDITY was already
+		// persisted after an empty mailbox or a failed first message store.
+		initial = lastUID == 0
 	}
 
 	resolved, err := s.proxy.Resolve(acc)
 	if err != nil {
-		_ = s.db.UpdateAccountState(acc.ID, "PROXY_ERROR", "PROXY_RESOLVE", err.Error())
+		s.markTemporaryFailureIfCurrent(acc, epoch, "PROXY_ERROR", "PROXY_RESOLVE", err.Error())
 		aid := acc.ID
 		_ = s.db.AddEvent("warn", "PROXY_RESOLVE", &aid, err.Error())
 		if resolved.ProfileID > 0 {
@@ -329,7 +414,11 @@ func (s *Scheduler) runJob(j job) {
 			code = "PROXY_ERROR"
 			state = "PROXY_ERROR"
 		}
-		_ = s.db.UpdateAccountState(acc.ID, state, code, msg)
+		if state == "AUTH_REQUIRED" {
+			s.updateStateIfCurrent(acc.ID, epoch, state, code, msg)
+		} else {
+			s.markTemporaryFailureIfCurrent(acc, epoch, state, code, msg)
+		}
 		aid := acc.ID
 		_ = s.db.AddEvent("warn", code, &aid, fmt.Sprintf("fetch %s via %s: %s", acc.Email, resolved.Label, msg))
 		s.log.Warn("fetch failed", "account", acc.ID, "proxy", resolved.Label, "err", err)
@@ -361,6 +450,9 @@ func (s *Scheduler) runJob(j job) {
 	storeFailed := false
 
 	for _, fm := range res.Messages {
+		if !s.currentEpoch(acc.ID, epoch) {
+			return
+		}
 		if err := s.storeMessage(acc.ID, fm, expires); err != nil {
 			storeFailed = true
 			aid := acc.ID
@@ -376,30 +468,41 @@ func (s *Scheduler) runJob(j job) {
 
 	// Only advance cursor to last successfully stored UID in this batch.
 	// If nothing new and no store failure, still refresh scan time with existing lastUID / validity.
-	cursorUID := committedUID
-	if !storeFailed && len(res.Messages) == 0 {
-		// No new mail: keep previous lastUID, update validity if needed.
-		cursorUID = lastUID
-		if cur != nil && cur.UIDValidity == res.UIDValidity {
-			cursorUID = cur.LastUID
-		}
+	cursorUID := nextCursorUID(lastUID, committedUID, res, storeFailed)
+
+	committed, err := s.commitIfCurrent(acc.ID, epoch, func() error {
+		return s.db.UpsertCursor(storage.Cursor{
+			AccountID:   acc.ID,
+			Folder:      "INBOX",
+			UIDValidity: res.UIDValidity,
+			LastUID:     cursorUID,
+		})
+	})
+	if err != nil {
+		s.markTemporaryFailureIfCurrent(acc, epoch, "STORAGE_ERROR", "CURSOR_STORE_FAIL", err.Error())
+		s.log.Error("store mailbox cursor", "account", acc.ID, "err", err)
+		return
+	}
+	if !committed {
+		return
 	}
 
-	_ = s.db.UpsertCursor(storage.Cursor{
-		AccountID:   acc.ID,
-		Folder:      "INBOX",
-		UIDValidity: res.UIDValidity,
-		LastUID:     cursorUID,
-	})
-
-	// On partial store failure, schedule another fetch soon so we retry remaining UIDs.
 	if storeFailed {
+		s.markTemporaryFailureIfCurrent(acc, epoch, "STORAGE_ERROR", "STORE_FAIL", "message storage failed; cursor was not advanced past the failed message")
+		return
+	}
+
+	committed, err = s.commitIfCurrent(acc.ID, epoch, func() error {
+		return s.db.MarkAccountFetchSuccess(acc.ID, had, next)
+	})
+	if err != nil || !committed {
+		return
+	}
+	if res.HasMore {
 		s.mu.Lock()
 		s.pendingAgain[acc.ID] = true
 		s.mu.Unlock()
 	}
-
-	_ = s.db.MarkAccountFetchSuccess(acc.ID, had, next)
 	if had {
 		aid := acc.ID
 		_ = s.db.AddEvent("info", "FETCH_OK", &aid,
@@ -528,8 +631,68 @@ func (s *Scheduler) cleanupLoop() {
 			} else if n > 0 {
 				s.log.Info("cleanup expired messages", "count", n)
 			}
+			sessions, sessionErr := s.db.CleanupExpiredSessions(200)
+			if sessionErr != nil {
+				s.log.Warn("cleanup expired sessions", "err", sessionErr)
+			} else if sessions > 0 {
+				s.log.Info("cleanup expired sessions", "count", sessions)
+			}
 		}
 	}
+}
+
+func nextCursorUID(lastUID, committedUID uint32, res *imapclient.FetchResult, storeFailed bool) uint32 {
+	if res == nil || len(res.Messages) > 0 || storeFailed {
+		return committedUID
+	}
+	if res.ResetCursor {
+		return res.EmptyCursorUID
+	}
+	return lastUID
+}
+
+func shouldDeferForBackoff(manual bool, nextPoll sql.NullString, now time.Time) bool {
+	if manual || !nextPoll.Valid {
+		return false
+	}
+	next, err := time.Parse(time.RFC3339, nextPoll.String)
+	return err == nil && now.Before(next)
+}
+
+func retryDelay(failureCount, jitterPercent int) time.Duration {
+	if failureCount < 0 {
+		failureCount = 0
+	}
+	if failureCount > 5 {
+		failureCount = 5
+	}
+	delay := 30 * time.Second * time.Duration(1<<failureCount)
+	if delay > 15*time.Minute {
+		delay = 15 * time.Minute
+	}
+	if jitterPercent < -20 {
+		jitterPercent = -20
+	}
+	if jitterPercent > 20 {
+		jitterPercent = 20
+	}
+	return delay + delay*time.Duration(jitterPercent)/100
+}
+
+func (s *Scheduler) updateStateIfCurrent(accountID int64, epoch uint64, state, code, message string) bool {
+	committed, err := s.commitIfCurrent(accountID, epoch, func() error {
+		return s.db.UpdateAccountState(accountID, state, code, message)
+	})
+	return committed && err == nil
+}
+
+func (s *Scheduler) markTemporaryFailureIfCurrent(acc *storage.Account, epoch uint64, state, code, message string) bool {
+	delay := retryDelay(acc.FailureCount, rand.Intn(41)-20)
+	next := time.Now().UTC().Add(delay)
+	committed, err := s.commitIfCurrent(acc.ID, epoch, func() error {
+		return s.db.MarkAccountFetchFailure(acc.ID, state, code, message, next)
+	})
+	return committed && err == nil
 }
 
 func containsFold(s, sub string) bool {

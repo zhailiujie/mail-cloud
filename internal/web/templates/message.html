@@ -3,34 +3,25 @@
 <head>
   <meta charset="utf-8">
   <title>邮件 · mail-cloud</title>
-  <link rel="icon" href="/static/favicon.ico" type="image/x-icon">
-  <link rel="stylesheet" href="/static/style.css">
-  <script src="/static/theme.js"></script>
+  <link rel="icon" href="/mail/static/favicon.ico?v=2" type="image/x-icon">
+  <link rel="stylesheet" href="/mail/static/style.css">
+  <script src="/mail/static/theme.js"></script>
 </head>
 <body>
 <div class="layout">
-  <aside class="sidebar">
-    <div class="brand">
-      <div class="brand-icon">✉</div>
-      <a href="/inbox">mail-cloud</a>
-    </div>
-    <nav>
-      <a href="/accounts"><span class="nav-icon">◎</span>账号</a>
-      <a href="/inbox" class="active"><span class="nav-icon">✉</span>收件箱</a>
-      <a href="/events"><span class="nav-icon">◷</span>日志</a>
-    </nav>
-  </aside>
+  {{template "mailboxSidebar" .}}
   <div class="main">
     <div class="topbar">
       <h1>{{if .Message.Subject}}{{.Message.Subject}}{{else}}(无主题){{end}}</h1>
-      {{template "appActions" ""}}
+      {{template "appActions" .}}
     </div>
-    <div class="content narrow">
+    <div class="content message-detail">
       <div class="page-toolbar">
-        <a class="back" href="/inbox">← 返回收件箱</a>
-        <form method="post" action="/inbox/delete" class="inline" onsubmit="return confirm('确认删除这封邮件？')">
+        <a class="back" href="/mail/inbox?account={{.Message.AccountID}}">← 返回邮件列表</a>
+        <form method="post" action="/mail/inbox/delete" class="inline" onsubmit="return confirm('确认删除这封邮件？')">
           <input type="hidden" name="csrf" value="{{.CSRF}}">
           <input type="hidden" name="id" value="{{.Message.ID}}">
+          <input type="hidden" name="account" value="{{.Message.AccountID}}">
           <button type="submit" class="danger sm">删除</button>
         </form>
       </div>
@@ -55,44 +46,68 @@
         </div>
       </div>
       {{if .HasHTML}}
-      <div class="body-tabs">
-        <button type="button" class="body-tab active" data-view="html" onclick="switchBody('html')">邮件视图</button>
-        <button type="button" class="body-tab" data-view="text" onclick="switchBody('text')">纯文本</button>
-        <label class="body-remote"><input type="checkbox" id="loadRemote" onchange="toggleRemote(this.checked)"> 加载远程图片</label>
-      </div>
-      <div id="bodyHtml" class="body-frame-wrap">
+      <div class="body-frame-wrap">
         <iframe id="bodyFrame" class="body-frame" sandbox="allow-same-origin"
-          referrerpolicy="no-referrer" src="/inbox/raw?id={{.Message.ID}}"></iframe>
+          referrerpolicy="no-referrer" src="/mail/inbox/raw?id={{.Message.ID}}"></iframe>
       </div>
-      <pre id="bodyText" class="body-pre" style="display:none">{{.Message.Body}}</pre>
       <script>
-        var msgID = {{.Message.ID}};
-        function switchBody(view) {
-          var htmlEl = document.getElementById('bodyHtml');
-          var textEl = document.getElementById('bodyText');
-          var tabs = document.querySelectorAll('.body-tab');
-          tabs.forEach(function(t){ t.classList.toggle('active', t.dataset.view === view); });
-          htmlEl.style.display = view === 'html' ? '' : 'none';
-          textEl.style.display = view === 'text' ? '' : 'none';
-        }
-        function toggleRemote(on) {
-          var f = document.getElementById('bodyFrame');
-          f.src = '/inbox/raw?id=' + msgID + (on ? '&remote=1' : '');
-        }
-        // Auto-size the iframe to its content height.
         (function(){
           var f = document.getElementById('bodyFrame');
-          function resize(){
+          var scheduled = false;
+          function applyTheme(theme){
             try {
               var d = f.contentDocument || f.contentWindow.document;
-              if (d && d.body) { f.style.height = (d.body.scrollHeight + 24) + 'px'; }
+              if (!d || !d.documentElement || !d.body) return;
+              var background = theme === 'light' ? '#f5f6fa' : '#07070d';
+              d.documentElement.style.setProperty('background-color', background, 'important');
+              d.body.style.setProperty('background-color', 'transparent', 'important');
             } catch(e){}
           }
-          f.addEventListener('load', function(){ resize(); setTimeout(resize, 200); });
+          function resize(){
+            if (scheduled) return;
+            scheduled = true;
+            // Reset first so percentage/vh-based email styles cannot use the
+            // previous iframe height as the next measurement baseline.
+            f.style.height = '1px';
+            requestAnimationFrame(function(){
+              try {
+                var d = f.contentDocument || f.contentWindow.document;
+                if (d && d.documentElement) {
+                  var bodyHeight = d.body ? Math.max(d.body.scrollHeight, d.body.offsetHeight) : 0;
+                  var docHeight = Math.max(d.documentElement.scrollHeight, d.documentElement.offsetHeight);
+                  var height = Math.max(320, Math.min(16000, Math.max(bodyHeight, docHeight) + 24));
+                  f.style.height = height + 'px';
+                }
+              } catch(e){}
+              scheduled = false;
+            });
+          }
+          f.addEventListener('load', function(){
+            applyTheme(document.documentElement.getAttribute('data-theme'));
+            resize();
+            try {
+              var d = f.contentDocument || f.contentWindow.document;
+              Array.prototype.forEach.call(d.images || [], function(img){
+                if (!img.complete) {
+                  img.addEventListener('load', resize, {once:true});
+                  img.addEventListener('error', resize, {once:true});
+                }
+              });
+              if (d.fonts && d.fonts.ready) d.fonts.ready.then(resize);
+            } catch(e){}
+            setTimeout(resize, 250);
+            setTimeout(resize, 1000);
+          });
+          window.addEventListener('app-theme-change', function(event){
+            applyTheme(event.detail);
+            resize();
+          });
         })();
       </script>
       {{else}}
-      <pre class="body-pre">{{.Message.Body}}</pre>
+      <div class="body-frame-wrap">
+        <div class="message-text-fallback">{{.Message.Body}}</div>
+      </div>
       {{end}}
     </div>
   </div>

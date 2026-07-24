@@ -150,7 +150,7 @@ func (db *DB) migrateFromDisk() error {
 func (db *DB) ensureDefaultSettings() error {
 	defaults := map[string]string{
 		"retention_days":             "7",
-		"body_max_bytes":             "1048576",
+		"body_max_bytes":             "102400",
 		"fetch_workers":              "3",
 		"background_poll_enabled":    "true",
 		"background_poll_interval_m": "10",

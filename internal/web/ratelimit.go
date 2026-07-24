@@ -3,7 +3,6 @@ package web
 import (
 	"net"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 )
@@ -18,8 +17,8 @@ type loginLimiter struct {
 }
 
 type failState struct {
-	count    int
-	first    time.Time
+	count       int
+	first       time.Time
 	lockedUntil time.Time
 }
 
@@ -33,11 +32,9 @@ func newLoginLimiter() *loginLimiter {
 }
 
 func (l *loginLimiter) clientKey(r *http.Request) string {
-	// Prefer X-Forwarded-For only for first hop if present; default RemoteAddr.
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		parts := strings.Split(xff, ",")
-		return strings.TrimSpace(parts[0])
-	}
+	// Do not trust forwarding headers without an explicit trusted-proxy model.
+	// RemoteAddr cannot be selected by an internet client and is safe for the
+	// default local/reverse-proxy deployments (the proxy itself becomes the key).
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
