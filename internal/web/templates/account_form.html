@@ -239,6 +239,7 @@
     var isMicrosoft = selected && (option.value === 'microsoft' || option.value === 'hotmail');
     var oauthSelected = isMicrosoft && auth.value === 'oauth2';
     oauthPanel.hidden = !oauthSelected;
+    oauthStart.disabled = !available;
     if (oauthSelected) {
       secret.required = false;
       if (hasOAuthCredential && !oauthState.value) oauthStatus.textContent = '已有 OAuth2 凭据，可直接保存或测试。';

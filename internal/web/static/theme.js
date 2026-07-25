@@ -33,4 +33,56 @@ function updateSidebarControl(collapsed){
 document.addEventListener('DOMContentLoaded', function(){
   updateThemeControls(document.documentElement.getAttribute('data-theme'));
   updateSidebarControl(document.documentElement.classList.contains('sidebar-collapsed'));
+  initConfirmDialog();
 });
+
+function initConfirmDialog(){
+  var dialog = document.getElementById('appConfirmDialog');
+  if (!dialog) return;
+  var title = document.getElementById('confirmDialogTitle');
+  var message = document.getElementById('confirmDialogMessage');
+  var cancel = document.getElementById('confirmDialogCancel');
+  var confirm = document.getElementById('confirmDialogSubmit');
+  var pendingForm = null;
+  var pendingSubmitter = null;
+
+  document.addEventListener('submit', function(event){
+    var form = event.target;
+    if (!(form instanceof HTMLFormElement) || !form.dataset.confirm) return;
+    if (form.dataset.confirmBypass === '1') {
+      delete form.dataset.confirmBypass;
+      return;
+    }
+    event.preventDefault();
+    pendingForm = form;
+    pendingSubmitter = event.submitter || null;
+    title.textContent = form.dataset.confirmTitle || '确认删除';
+    message.textContent = form.dataset.confirm;
+    if (!dialog.open) dialog.showModal();
+  });
+
+  function closeDialog(){
+    pendingForm = null;
+    pendingSubmitter = null;
+    if (dialog.open) dialog.close();
+  }
+  cancel.addEventListener('click', closeDialog);
+  dialog.addEventListener('cancel', function(){
+    pendingForm = null;
+    pendingSubmitter = null;
+  });
+  dialog.addEventListener('click', function(event){
+    if (event.target === dialog) closeDialog();
+  });
+  confirm.addEventListener('click', function(){
+    if (!pendingForm) return closeDialog();
+    var form = pendingForm;
+    var submitter = pendingSubmitter;
+    pendingForm = null;
+    pendingSubmitter = null;
+    form.dataset.confirmBypass = '1';
+    dialog.close();
+    if (submitter && form.contains(submitter)) form.requestSubmit(submitter);
+    else form.requestSubmit();
+  });
+}

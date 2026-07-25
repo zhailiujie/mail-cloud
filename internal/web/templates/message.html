@@ -18,7 +18,7 @@
     <div class="content message-detail">
       <div class="page-toolbar">
         <a class="back" href="/mail/inbox?account={{.Message.AccountID}}">← 返回邮件列表</a>
-        <form method="post" action="/mail/inbox/delete" class="inline" onsubmit="return confirm('确认删除这封邮件？')">
+        <form method="post" action="/mail/inbox/delete" class="inline" data-confirm-title="删除邮件" data-confirm="只删除 mailCloud 本地保存的记录，不会删除邮箱服务器上的原邮件。">
           <input type="hidden" name="csrf" value="{{.CSRF}}">
           <input type="hidden" name="id" value="{{.Message.ID}}">
           <input type="hidden" name="account" value="{{.Message.AccountID}}">
@@ -45,22 +45,128 @@
           <div class="meta-row"><span class="meta-label">时间</span><span class="muted">{{.Message.ReceivedAt}}</span></div>
         </div>
       </div>
+      <div id="attachmentPanel" class="panel attachment-panel" hidden>
+        <div class="attachment-heading">
+          <h2>附件</h2>
+          <span id="attachmentStatus" class="muted"></span>
+        </div>
+        <div id="attachmentList" class="attachment-list"></div>
+      </div>
+      <script>
+        (function(){
+          var panel = document.getElementById('attachmentPanel');
+          var list = document.getElementById('attachmentList');
+          var status = document.getElementById('attachmentStatus');
+          var messageID = '{{.Message.ID}}';
+          function formatSize(size){
+            if (!size || size < 1) return '未知大小';
+            if (size < 1024) return size + ' B';
+            if (size < 1024 * 1024) return (size / 1024).toFixed(1) + ' KB';
+            return (size / 1024 / 1024).toFixed(1) + ' MB';
+          }
+          function showError(message){
+            panel.hidden = false;
+            status.textContent = '';
+            list.replaceChildren();
+            var text = document.createElement('span');
+            text.className = 'muted';
+            text.textContent = message;
+            var retry = document.createElement('button');
+            retry.type = 'button';
+            retry.className = 'secondary sm';
+            retry.textContent = '重试';
+            retry.addEventListener('click', load);
+            list.append(text, retry);
+          }
+          function render(items){
+            if (!items.length) {
+              panel.remove();
+              return;
+            }
+            panel.hidden = false;
+            status.textContent = items.length + ' 个文件';
+            list.replaceChildren();
+            items.forEach(function(item){
+              var row = document.createElement(item.downloadable ? 'a' : 'div');
+              row.className = 'attachment-item' + (item.downloadable ? '' : ' is-disabled');
+              if (item.downloadable) {
+                row.href = '/mail/inbox/attachment?id=' + encodeURIComponent(messageID) + '&part=' + encodeURIComponent(item.part);
+                row.setAttribute('download', item.filename);
+              }
+              var icon = document.createElement('span');
+              icon.className = 'attachment-icon';
+              icon.setAttribute('aria-hidden', 'true');
+              icon.textContent = '↓';
+              var copy = document.createElement('span');
+              copy.className = 'attachment-copy';
+              var name = document.createElement('strong');
+              name.textContent = item.filename || 'attachment';
+              var meta = document.createElement('small');
+              meta.textContent = item.downloadable ? formatSize(item.size) : formatSize(item.size) + ' · 超过 25 MB';
+              copy.append(name, meta);
+              row.append(icon, copy);
+              list.appendChild(row);
+            });
+          }
+          function load(){
+            panel.hidden = false;
+            status.textContent = '正在读取…';
+            list.replaceChildren();
+            fetch('/mail/inbox/attachments?id=' + encodeURIComponent(messageID), {headers: {'Accept': 'application/json'}})
+              .then(function(response){
+                return response.json().then(function(body){
+                  if (!response.ok) throw new Error(body.error || '读取附件失败');
+                  return body;
+                });
+              })
+              .then(function(body){ render(body.attachments || []); })
+              .catch(function(error){ showError(error.message || '读取附件失败'); });
+          }
+          load();
+        })();
+      </script>
       {{if .HasHTML}}
       <div class="body-frame-wrap">
-        <iframe id="bodyFrame" class="body-frame" sandbox="allow-same-origin"
+        <iframe id="bodyFrame" class="body-frame" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads"
           referrerpolicy="no-referrer" src="/mail/inbox/raw?id={{.Message.ID}}"></iframe>
       </div>
       <script>
         (function(){
           var f = document.getElementById('bodyFrame');
           var scheduled = false;
+          function isTransparent(color){
+            return !color || color === 'transparent' || /^rgba\([^)]*,\s*0(?:\.0+)?\)$/.test(color);
+          }
+          function isDark(color){
+            var values = (color || '').match(/[\d.]+/g);
+            if (!values || values.length < 3) return true;
+            var luminance = 0.2126 * Number(values[0]) + 0.7152 * Number(values[1]) + 0.0722 * Number(values[2]);
+            return luminance < 150;
+          }
           function applyTheme(theme){
             try {
               var d = f.contentDocument || f.contentWindow.document;
               if (!d || !d.documentElement || !d.body) return;
               var background = theme === 'light' ? '#f5f6fa' : '#07070d';
               d.documentElement.style.setProperty('background-color', background, 'important');
-              d.body.style.setProperty('background-color', 'transparent', 'important');
+              d.documentElement.style.setProperty('min-width', '0', 'important');
+              if (d.body.dataset.mailCloudFallbackBackground === '1') {
+                d.body.style.removeProperty('background-color');
+                delete d.body.dataset.mailCloudFallbackBackground;
+              }
+              var bodyStyle = d.defaultView.getComputedStyle(d.body);
+              if (isTransparent(bodyStyle.backgroundColor)) {
+                var fallback = isDark(bodyStyle.color) ? '#ffffff' : '#0e0e1a';
+                d.body.style.setProperty('background-color', fallback, 'important');
+                d.body.dataset.mailCloudFallbackBackground = '1';
+              }
+              d.body.style.setProperty('box-sizing', 'border-box', 'important');
+              d.body.style.setProperty('width', '100%', 'important');
+              d.body.style.setProperty('max-width', '960px', 'important');
+              d.body.style.setProperty('min-width', '0', 'important');
+              d.body.style.setProperty('margin-left', 'auto', 'important');
+              d.body.style.setProperty('margin-right', 'auto', 'important');
+              d.body.style.setProperty('overflow-x', 'auto', 'important');
             } catch(e){}
           }
           function resize(){
@@ -93,6 +199,10 @@
                   img.addEventListener('error', resize, {once:true});
                 }
               });
+              Array.prototype.forEach.call(d.links || [], function(link){
+                link.target = '_blank';
+                link.rel = 'noopener noreferrer';
+              });
               if (d.fonts && d.fonts.ready) d.fonts.ready.then(resize);
             } catch(e){}
             setTimeout(resize, 250);
@@ -106,8 +216,31 @@
       </script>
       {{else}}
       <div class="body-frame-wrap">
-        <div class="message-text-fallback">{{.Message.Body}}</div>
+        <div id="messageTextFallback" class="message-text-fallback">{{.Message.Body}}</div>
       </div>
+      <script>
+        (function(){
+          var container = document.getElementById('messageTextFallback');
+          if (!container) return;
+          var text = container.textContent || '';
+          var pattern = /https?:\/\/[^\s<>"']+/gi;
+          var fragment = document.createDocumentFragment();
+          var cursor = 0;
+          var match;
+          while ((match = pattern.exec(text)) !== null) {
+            fragment.appendChild(document.createTextNode(text.slice(cursor, match.index)));
+            var link = document.createElement('a');
+            link.href = match[0];
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.textContent = match[0];
+            fragment.appendChild(link);
+            cursor = pattern.lastIndex;
+          }
+          fragment.appendChild(document.createTextNode(text.slice(cursor)));
+          container.replaceChildren(fragment);
+        })();
+      </script>
       {{end}}
     </div>
   </div>

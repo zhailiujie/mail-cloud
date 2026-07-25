@@ -159,13 +159,14 @@ func (db *DB) ensureDefaultSettings() error {
 		"max_messages_per_fetch":     "50",
 		"global_proxy_profile_id":    "0",
 	}
-	for k, v := range defaults {
-		_, err := db.sql.Exec(`INSERT OR IGNORE INTO settings(key, value) VALUES(?, ?)`, k, v)
-		if err != nil {
-			return err
+	return db.WithWrite(func(tx *sql.Tx) error {
+		for k, v := range defaults {
+			if _, err := tx.Exec(`INSERT OR IGNORE INTO settings(key, value) VALUES(?, ?)`, k, v); err != nil {
+				return err
+			}
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // Close closes the database.

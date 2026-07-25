@@ -150,7 +150,7 @@
                       <button type="submit" class="secondary sm">测试</button>
                     </form>
                     <a class="btn secondary sm" href="/mail/proxies/edit?id={{.ID}}">编辑</a>
-                    <form method="post" action="/mail/proxies/delete" class="inline" data-keep-scroll onsubmit="return confirm('删除该代理？')">
+                    <form method="post" action="/mail/proxies/delete" class="inline" data-keep-scroll data-confirm-title="删除代理" data-confirm="删除后，正在使用该代理的账号可能无法继续连接。">
                       <input type="hidden" name="csrf" value="{{$.CSRF}}">
                       <input type="hidden" name="id" value="{{.ID}}">
                       <button type="submit" class="danger sm">删除</button>

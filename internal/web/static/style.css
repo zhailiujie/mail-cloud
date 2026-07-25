@@ -561,6 +561,72 @@ code {
   font-size: 0.875rem;
 }
 
+/* ── Confirm dialog ── */
+.confirm-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(420px, calc(100vw - 2rem));
+  max-width: none;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--text);
+  overflow: visible;
+}
+.confirm-dialog::backdrop {
+  background: rgba(3,3,9,.72);
+  backdrop-filter: blur(3px);
+  animation: confirm-backdrop-in 150ms ease-out both;
+}
+.confirm-dialog[open] { animation: confirm-dialog-in 170ms ease-out both; }
+.confirm-dialog-surface {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.9rem 1rem;
+  padding: 1.35rem;
+  border: 1px solid var(--border2);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 22px 70px rgba(0,0,0,.45);
+}
+.confirm-dialog-icon {
+  display: grid;
+  width: 2.35rem;
+  height: 2.35rem;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--danger-bg);
+  color: #fb7185;
+}
+.confirm-dialog-icon svg {
+  width: 1.35rem;
+  height: 1.35rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.confirm-dialog-copy h2 { margin: 0 0 0.35rem; font-size: 1rem; }
+.confirm-dialog-copy p { margin: 0; color: var(--text2); font-size: 0.84rem; line-height: 1.65; }
+.confirm-dialog-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.65rem;
+  padding-top: 0.25rem;
+}
+@keyframes confirm-dialog-in {
+  from { opacity: 0; transform: translateY(7px) scale(.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes confirm-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
 /* ── Panel / Card ── */
 .panel {
   background: var(--surface);
@@ -860,9 +926,73 @@ label.check input { width: auto; }
   padding: 2rem;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  color: #1f2937;
+  background: var(--surface);
+  color: var(--text);
   font: 15px/1.75 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 }
+.message-text-fallback a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.attachment-panel { margin-bottom: 1.25rem; }
+.attachment-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.8rem;
+}
+.attachment-heading h2 { margin: 0; }
+.attachment-list {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.5rem;
+}
+.attachment-item {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface2);
+  color: var(--text);
+  text-decoration: none;
+  transition: border-color 150ms ease, background 150ms ease;
+}
+.attachment-item:hover {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  text-decoration: none;
+}
+.attachment-item.is-disabled { cursor: not-allowed; opacity: 0.6; }
+.attachment-icon {
+  display: grid;
+  flex: 0 0 2rem;
+  width: 2rem;
+  height: 2rem;
+  place-items: center;
+  border-radius: 7px;
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-weight: 700;
+}
+.attachment-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+.attachment-copy strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.attachment-copy small { color: var(--text2); font-size: 0.75rem; }
 @keyframes message-enter {
   from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: translateY(0); }

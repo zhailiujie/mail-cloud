@@ -38,6 +38,11 @@ type Scheduler struct {
 	accountEpoch map[int64]uint64 // invalidates work that captured old account settings
 	wake         chan struct{}
 
+	// fetch_workers setting cache; read on every pop(), refreshed lazily.
+	// Guarded by mu.
+	cachedWorkers   int
+	cachedWorkersAt time.Time
+
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -128,6 +133,18 @@ func (s *Scheduler) Stop() {
 }
 
 func (s *Scheduler) fetchWorkers() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.fetchWorkersLocked()
+}
+
+// fetchWorkersLocked returns the concurrency limit, caching the settings read
+// for 30s so the worker hot loop does not hit the DB on every pop(). Caller
+// must hold s.mu.
+func (s *Scheduler) fetchWorkersLocked() int {
+	if s.cachedWorkers > 0 && time.Since(s.cachedWorkersAt) < 30*time.Second {
+		return s.cachedWorkers
+	}
 	n := s.db.GetSettingInt("fetch_workers", 3)
 	if n < 1 {
 		n = 1
@@ -135,6 +152,8 @@ func (s *Scheduler) fetchWorkers() int {
 	if n > maxWorkers {
 		n = maxWorkers
 	}
+	s.cachedWorkers = n
+	s.cachedWorkersAt = time.Now()
 	return n
 }
 
@@ -214,7 +233,7 @@ func (s *Scheduler) pop() (job, bool) {
 		return job{}, false
 	}
 	// Hot-reload concurrent limit from settings.
-	if len(s.inflight) >= s.fetchWorkers() {
+	if len(s.inflight) >= s.fetchWorkersLocked() {
 		return job{}, false
 	}
 	j := s.queue[0]
@@ -231,10 +250,10 @@ func (s *Scheduler) done(accountID int64) {
 	if again {
 		// re-queue at front as manual-ish follow-up
 		s.queue = append([]job{{accountID: accountID, manual: true}}, s.queue...)
-		_ = s.db.UpdateAccountState(accountID, "QUEUED", "", "")
 	}
 	s.mu.Unlock()
 	if again {
+		_ = s.db.UpdateAccountState(accountID, "QUEUED", "", "")
 		s.notify()
 	}
 }

@@ -4,15 +4,17 @@ import (
 	"database/sql"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
+
+const accountColumns = `id, email, display_name, provider, enabled, auth_type, secret_blob,
+	imap_host, imap_port, imap_tls_mode, smtp_host, smtp_port, smtp_tls_mode,
+	proxy_mode, proxy_profile_id, folder_config, state, last_error_code, last_error_message,
+	last_success_at, last_message_at, next_poll_at, failure_count, created_at, updated_at`
 
 // ListAccounts returns all accounts ordered by email.
 func (db *DB) ListAccounts() ([]Account, error) {
-	rows, err := db.sql.Query(`SELECT id, email, display_name, provider, enabled, auth_type, secret_blob,
-		imap_host, imap_port, imap_tls_mode, smtp_host, smtp_port, smtp_tls_mode,
-		proxy_mode, proxy_profile_id, folder_config, state, last_error_code, last_error_message,
-		last_success_at, last_message_at, next_poll_at, failure_count, created_at, updated_at
-		FROM accounts ORDER BY email`)
+	rows, err := db.sql.Query(`SELECT ` + accountColumns + ` FROM accounts ORDER BY email`)
 	if err != nil {
 		return nil, err
 	}
@@ -22,11 +24,7 @@ func (db *DB) ListAccounts() ([]Account, error) {
 
 // ListEnabledAccounts returns enabled accounts.
 func (db *DB) ListEnabledAccounts() ([]Account, error) {
-	rows, err := db.sql.Query(`SELECT id, email, display_name, provider, enabled, auth_type, secret_blob,
-		imap_host, imap_port, imap_tls_mode, smtp_host, smtp_port, smtp_tls_mode,
-		proxy_mode, proxy_profile_id, folder_config, state, last_error_code, last_error_message,
-		last_success_at, last_message_at, next_poll_at, failure_count, created_at, updated_at
-		FROM accounts WHERE enabled=1 ORDER BY id`)
+	rows, err := db.sql.Query(`SELECT ` + accountColumns + ` FROM accounts WHERE enabled=1 ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -36,11 +34,7 @@ func (db *DB) ListEnabledAccounts() ([]Account, error) {
 
 // GetAccount by id.
 func (db *DB) GetAccount(id int64) (*Account, error) {
-	row := db.sql.QueryRow(`SELECT id, email, display_name, provider, enabled, auth_type, secret_blob,
-		imap_host, imap_port, imap_tls_mode, smtp_host, smtp_port, smtp_tls_mode,
-		proxy_mode, proxy_profile_id, folder_config, state, last_error_code, last_error_message,
-		last_success_at, last_message_at, next_poll_at, failure_count, created_at, updated_at
-		FROM accounts WHERE id=?`, id)
+	row := db.sql.QueryRow(`SELECT `+accountColumns+` FROM accounts WHERE id=?`, id)
 	a, err := scanAccount(row)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -51,11 +45,7 @@ func (db *DB) GetAccount(id int64) (*Account, error) {
 // GetAccountByEmail returns an account using the same case-insensitive
 // comparison as the accounts.email unique constraint.
 func (db *DB) GetAccountByEmail(email string) (*Account, error) {
-	row := db.sql.QueryRow(`SELECT id, email, display_name, provider, enabled, auth_type, secret_blob,
-		imap_host, imap_port, imap_tls_mode, smtp_host, smtp_port, smtp_tls_mode,
-		proxy_mode, proxy_profile_id, folder_config, state, last_error_code, last_error_message,
-		last_success_at, last_message_at, next_poll_at, failure_count, created_at, updated_at
-		FROM accounts WHERE email=?`, strings.TrimSpace(email))
+	row := db.sql.QueryRow(`SELECT `+accountColumns+` FROM accounts WHERE email=?`, strings.TrimSpace(email))
 	a, err := scanAccount(row)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -241,8 +231,14 @@ func boolToInt(b bool) int {
 }
 
 func truncate(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
 	if len(s) <= n {
 		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
 	}
 	return s[:n]
 }

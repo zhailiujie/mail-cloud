@@ -15,6 +15,7 @@ import (
 	"net/mail"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -34,6 +35,14 @@ import (
 var assets embed.FS
 
 const webBasePath = "/mail"
+
+// Precomputed hot-path redirect targets.
+const (
+	pathSetup    = webBasePath + "/setup"
+	pathLogin    = webBasePath + "/login"
+	pathInbox    = webBasePath + "/inbox"
+	pathAccounts = webBasePath + "/accounts"
+)
 
 func webPath(path string) string {
 	if path == "" || path == "/" {
@@ -59,9 +68,10 @@ type Deps struct {
 
 // Server is the HTTP console.
 type Server struct {
-	deps   Deps
-	tpl    *template.Template
-	loginL *loginLimiter
+	deps      Deps
+	tpl       *template.Template
+	loginL    *loginLimiter
+	adminSeen atomic.Bool // caches AdminExists once it becomes true
 }
 
 // New creates the web server.
@@ -110,6 +120,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/inbox", s.requireAuth(s.handleInbox))
 	mux.HandleFunc("/inbox/view", s.requireAuth(s.handleMessageView))
 	mux.HandleFunc("/inbox/raw", s.requireAuth(s.handleMessageRaw))
+	mux.HandleFunc("/inbox/attachments", s.requireAuth(s.handleMessageAttachments))
+	mux.HandleFunc("/inbox/attachment", s.requireAuth(s.handleMessageAttachmentDownload))
 	mux.HandleFunc("/inbox/refresh", s.requireAuth(s.handleInboxRefresh))
 	mux.HandleFunc("/inbox/delete", s.requireAuth(s.handleMessageDelete))
 	mux.HandleFunc("/settings", s.requireAuth(s.handleSettings))
@@ -191,26 +203,42 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, dat
 	}
 }
 
+// adminExists reports whether the admin password is set, caching the result
+// once it turns true (an admin never disappears at runtime).
+func (s *Server) adminExists() (bool, error) {
+	if s.adminSeen.Load() {
+		return true, nil
+	}
+	ok, err := s.deps.DB.AdminExists()
+	if err != nil {
+		return false, err
+	}
+	if ok {
+		s.adminSeen.Store(true)
+	}
+	return ok, nil
+}
+
 func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ok, err := s.deps.DB.AdminExists()
+		ok, err := s.adminExists()
 		if err != nil {
 			http.Error(w, err.Error(), 500)
 			return
 		}
 		if !ok {
-			http.Redirect(w, r, webPath("/setup"), http.StatusFound)
+			http.Redirect(w, r, pathSetup, http.StatusFound)
 			return
 		}
 		sid := sessionID(r)
 		if sid == "" {
-			http.Redirect(w, r, webPath("/login"), http.StatusFound)
+			http.Redirect(w, r, pathLogin, http.StatusFound)
 			return
 		}
 		csrf, valid, err := s.deps.DB.GetSession(sid)
 		if err != nil || !valid {
 			clearSession(w)
-			http.Redirect(w, r, webPath("/login"), http.StatusFound)
+			http.Redirect(w, r, pathLogin, http.StatusFound)
 			return
 		}
 		_ = s.deps.DB.TouchSession(sid, 12*time.Hour)
@@ -266,7 +294,7 @@ func issueSetupCSRF(w http.ResponseWriter) (string, error) {
 		return "", err
 	}
 	http.SetCookie(w, &http.Cookie{
-		Name: setupCSRFCookie, Value: token, Path: webPath("/setup"), MaxAge: 10 * 60,
+		Name: setupCSRFCookie, Value: token, Path: pathSetup, MaxAge: 10 * 60,
 		HttpOnly: true, SameSite: http.SameSiteStrictMode,
 	})
 	return token, nil
@@ -284,20 +312,20 @@ func validSetupCSRF(r *http.Request) bool {
 
 func clearSetupCSRF(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{
-		Name: setupCSRFCookie, Value: "", Path: webPath("/setup"), MaxAge: -1,
+		Name: setupCSRFCookie, Value: "", Path: pathSetup, MaxAge: -1,
 		HttpOnly: true, SameSite: http.SameSiteStrictMode,
 	})
 }
 
 func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
-	exists, err := s.deps.DB.AdminExists()
+	exists, err := s.adminExists()
 	if err != nil {
 		http.Error(w, "数据库暂时不可用", http.StatusInternalServerError)
 		return
 	}
 	if exists {
 		clearSetupCSRF(w)
-		http.Redirect(w, r, webPath("/login"), http.StatusFound)
+		http.Redirect(w, r, pathLogin, http.StatusFound)
 		return
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
@@ -330,8 +358,9 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), 500)
 			return
 		}
+		s.adminSeen.Store(true)
 		clearSetupCSRF(w)
-		http.Redirect(w, r, webPath("/login"), http.StatusFound)
+		http.Redirect(w, r, pathLogin, http.StatusFound)
 		return
 	}
 	setupCSRF, err := issueSetupCSRF(w)
@@ -343,13 +372,13 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
-	exists, err := s.deps.DB.AdminExists()
+	exists, err := s.adminExists()
 	if err != nil {
 		http.Error(w, "数据库暂时不可用", http.StatusInternalServerError)
 		return
 	}
 	if !exists {
-		http.Redirect(w, r, webPath("/setup"), http.StatusFound)
+		http.Redirect(w, r, pathSetup, http.StatusFound)
 		return
 	}
 	if r.Method == http.MethodPost {
@@ -404,7 +433,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	clearSession(w)
-	http.Redirect(w, r, webPath("/login"), http.StatusFound)
+	http.Redirect(w, r, pathLogin, http.StatusFound)
 }
 
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
@@ -412,7 +441,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	http.Redirect(w, r, webPath("/inbox"), http.StatusFound)
+	http.Redirect(w, r, pathInbox, http.StatusFound)
 }
 
 func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
@@ -487,7 +516,7 @@ func (s *Server) handleAccountNew(w http.ResponseWriter, r *http.Request) {
 		if r.FormValue("submit_action") == "test" {
 			redirectFlash(w, r, "/accounts", "连接成功，账号已保存")
 		} else {
-			http.Redirect(w, r, webPath("/accounts"), http.StatusFound)
+			http.Redirect(w, r, pathAccounts, http.StatusFound)
 		}
 		return
 	}
@@ -605,7 +634,7 @@ func (s *Server) handleAccountEdit(w http.ResponseWriter, r *http.Request) {
 		if r.FormValue("submit_action") == "test" {
 			redirectFlash(w, r, "/accounts", "连接成功，账号已保存")
 		} else {
-			http.Redirect(w, r, webPath("/accounts"), http.StatusFound)
+			http.Redirect(w, r, pathAccounts, http.StatusFound)
 		}
 		return
 	}
@@ -645,7 +674,7 @@ func (s *Server) parseAccountForm(r *http.Request, existing *storage.Account) (*
 	}
 	a.AuthType = authType
 	if (prov == "microsoft" || prov == "hotmail") && authType == "oauth2" && strings.TrimSpace(s.deps.Cfg.MicrosoftClientID) == "" {
-		return a, "", "选择 OAuth2 时必须先在 config.toml 设置 microsoft_client_id；也可以改用应用密码"
+		return a, "", "Outlook 仅支持 OAuth2，请先在 config.toml 设置 microsoft_client_id"
 	}
 
 	imapPort := 0
@@ -770,7 +799,16 @@ func (s *Server) renderAccountForm(w http.ResponseWriter, r *http.Request, accou
 }
 
 func (s *Server) accountPresets() []provider.Preset {
-	return provider.All()
+	presets := provider.All()
+	if strings.TrimSpace(s.deps.Cfg.MicrosoftClientID) == "" {
+		for i := range presets {
+			if presets[i].ID == "microsoft" || presets[i].ID == "hotmail" {
+				presets[i].Available = false
+				presets[i].UnavailableReason = "Outlook 仅支持 OAuth2，请先在 config.toml 配置 microsoft_client_id 后重启程序。"
+			}
+		}
+	}
+	return presets
 }
 
 func (s *Server) consumeOAuthFormState(r *http.Request, account *storage.Account) (*storage.OAuthState, error) {

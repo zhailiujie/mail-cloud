@@ -5,7 +5,7 @@
 ## 当前能力
 
 - Gmail、Outlook / Hotmail、QQ、163 和通用 IMAP 账号管理
-- 密码、应用密码、授权码以及 Microsoft OAuth2 设备码认证
+- Gmail 应用密码、QQ/163 授权码、通用 IMAP 密码以及 Microsoft OAuth2 设备码认证
 - 单账号或全部账号手动刷新
 - 可关闭的低频后台轮询，默认间隔 10 分钟
 - 全局并发限制，默认 3，最大 8
@@ -13,6 +13,7 @@
 - 首次仅同步最近 24 小时内、不超过配置上限的邮件，并按小批次连续完成
 - 网络和代理异常使用带抖动的指数退避，手动刷新仍可立即重试
 - 单封邮件按正文设置限制下载，避免附件或超大邮件占用过多内存
+- 附件按需从 IMAP 下载，单文件最大 25 MB，不写入本地数据库
 - XChaCha20-Poly1305 加密账号凭据、邮件主题、正文和验证码
 - 安全清洗后的邮件正文视图，远程图片默认直接显示
 - 验证码候选提取
@@ -20,7 +21,7 @@
 - 管理员登录、CSRF 防护、登录限流、亮色与暗色主题
 - `/mail/healthz` 健康检查
 
-当前不包含 Gmail OAuth2、SMTP 回复、转发和附件管理。
+当前不包含 Gmail OAuth2、SMTP 回复和转发。
 
 ## 运行要求
 
@@ -130,7 +131,7 @@ ok
 
 ## 版本与 Release
 
-项目根目录的 `VERSION` 是发布版本号，例如 `0.2.0`。代码推送到 `master` 后，GitHub Actions 会检查对应的 `v0.2.0` Release：
+项目根目录的 `VERSION` 是发布版本号，例如 `0.2.1`。代码推送到 `master` 后，GitHub Actions 会检查对应的 `v0.2.1` Release：
 
 - Release 不存在：构建并发布 Windows amd64 EXE、Linux amd64 免环境 tar.gz 和 SHA-256 校验文件。
 - Release 已存在：本次推送不重复发布。
@@ -139,8 +140,8 @@ ok
 Linux 包内的 `mail-cloud` 是静态单文件程序，解压后可直接运行：
 
 ```bash
-tar -xzf mail-cloud-0.2.0-linux-amd64.tar.gz
-cd mail-cloud-0.2.0-linux-amd64
+tar -xzf mail-cloud-0.2.1-linux-amd64.tar.gz
+cd mail-cloud-0.2.1-linux-amd64
 ./mail-cloud
 ```
 

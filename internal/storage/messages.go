@@ -2,7 +2,6 @@ package storage
 
 import (
 	"database/sql"
-	"fmt"
 	"strings"
 	"time"
 )
@@ -52,14 +51,14 @@ func (db *DB) ListOTPCandidates(messageIDs []int64) (map[int64][]OTPCandidate, e
 	if len(messageIDs) == 0 {
 		return out, nil
 	}
-	placeholders := make([]string, len(messageIDs))
+	ph := strings.Repeat("?,", len(messageIDs))
+	ph = ph[:len(ph)-1]
 	args := make([]any, len(messageIDs))
 	for i, id := range messageIDs {
-		placeholders[i] = "?"
 		args[i] = id
 	}
-	rows, err := db.sql.Query(fmt.Sprintf(`SELECT message_id, value_blob, kind, confidence, rule
-		FROM otp_candidates WHERE message_id IN (%s) ORDER BY id`, strings.Join(placeholders, ",")), args...)
+	rows, err := db.sql.Query(`SELECT message_id, value_blob, kind, confidence, rule
+		FROM otp_candidates WHERE message_id IN (`+ph+`) ORDER BY id`, args...)
 	if err != nil {
 		return nil, err
 	}
