@@ -144,6 +144,9 @@ func (s *Server) Handler() http.Handler {
 
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// All request bodies here are small forms; cap them so oversized
+		// multipart posts cannot spool unbounded data to temp files.
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		// The raw mail endpoint is intentionally framed by the same-origin message
@@ -243,10 +246,10 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 		}
 		_ = s.deps.DB.TouchSession(sid, 12*time.Hour)
 		if r.Method == http.MethodPost {
-			if r.FormValue("csrf") == "" {
-				_ = r.ParseForm()
-			}
-			if r.FormValue("csrf") != csrf {
+			// PostFormValue: a token in the URL query must not count (it would
+			// end up in access logs); constant-time to match the setup flow.
+			token := r.PostFormValue("csrf")
+			if subtle.ConstantTimeCompare([]byte(token), []byte(csrf)) != 1 {
 				http.Error(w, "invalid csrf token", http.StatusForbidden)
 				return
 			}
@@ -483,7 +486,7 @@ func (s *Server) handleAccountNew(w http.ResponseWriter, r *http.Request) {
 			credential := secret
 			if a.AuthType == "oauth2" {
 				var oauthErr error
-				credential, oauthErr = s.oauthAccessToken(a.SecretBlob)
+				credential, oauthErr = s.oauthAccessToken(0, a.SecretBlob)
 				if oauthErr != nil {
 					s.renderAccountForm(w, r, a, true, presets, "连接测试失败：无法读取 OAuth 凭据")
 					return
@@ -564,7 +567,7 @@ func (s *Server) handleAccountEdit(w http.ResponseWriter, r *http.Request) {
 		if r.FormValue("submit_action") == "test" {
 			password := secret
 			if a.AuthType == "oauth2" {
-				password, err = s.oauthAccessToken(a.SecretBlob)
+				password, err = s.oauthAccessToken(acc.ID, a.SecretBlob)
 			} else if password == "" {
 				password, err = s.deps.Secrets.DecryptString(acc.SecretBlob)
 			}
@@ -826,7 +829,12 @@ func (s *Server) consumeOAuthFormState(r *http.Request, account *storage.Account
 	return state, nil
 }
 
-func (s *Server) oauthAccessToken(blob []byte) (string, error) {
+// oauthAccessToken returns a valid access token. When the refresh rotated the
+// credential and the account already exists (accountID > 0), the new refresh
+// token is persisted — otherwise it would age toward Microsoft's sliding
+// 90-day expiry whenever background polling is disabled, and every web request
+// would repeat the refresh round-trip.
+func (s *Server) oauthAccessToken(accountID int64, blob []byte) (string, error) {
 	plain, err := s.deps.Secrets.Decrypt(blob)
 	if err != nil {
 		return "", err
@@ -835,9 +843,18 @@ func (s *Server) oauthAccessToken(blob []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	fresh, _, err := oauth.NewMicrosoftClient(s.deps.Cfg.MicrosoftClientID).RefreshIfNeeded(context.Background(), cred)
+	fresh, changed, err := oauth.NewMicrosoftClient(s.deps.Cfg.MicrosoftClientID).RefreshIfNeeded(context.Background(), cred)
 	if err != nil {
 		return "", err
+	}
+	if changed && accountID > 0 {
+		if encoded, encErr := oauth.EncodeCredential(fresh); encErr == nil {
+			if blob, secErr := s.deps.Secrets.Encrypt(encoded); secErr == nil {
+				if dbErr := s.deps.DB.UpdateAccountSecret(accountID, blob); dbErr != nil {
+					s.deps.Log.Warn("persist refreshed oauth credential", "account", accountID, "err", dbErr)
+				}
+			}
+		}
 	}
 	return fresh.AccessToken, nil
 }
@@ -858,11 +875,16 @@ func (s *Server) handleMicrosoftOAuthStart(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	_ = r.ParseForm()
+	// Email is optional: when empty (new-account flow) the address is adopted
+	// from the id_token after authorization; when set (re-auth of an existing
+	// account) the authorized account must match it.
 	email := strings.TrimSpace(r.FormValue("email"))
-	parsed, err := mail.ParseAddress(email)
-	if err != nil || parsed.Address != email {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "邮箱地址无效"})
-		return
+	if email != "" {
+		parsed, err := mail.ParseAddress(email)
+		if err != nil || parsed.Address != email {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "邮箱地址无效"})
+			return
+		}
 	}
 	client := oauth.NewMicrosoftClient(s.deps.Cfg.MicrosoftClientID)
 	device, err := client.StartDeviceAuthorization(r.Context())
@@ -946,6 +968,33 @@ func (s *Server) handleMicrosoftOAuthPoll(w http.ResponseWriter, r *http.Request
 		writeJSON(w, 200, map[string]any{"status": "failed", "error": pollErr.Error()})
 		return
 	}
+	authorizedEmail := strings.TrimSpace(cred.Email)
+	expectedEmail := strings.TrimSpace(state.Email)
+	if expectedEmail != "" && authorizedEmail != "" && !strings.EqualFold(authorizedEmail, expectedEmail) {
+		msg := fmt.Sprintf("实际授权的微软账号是 %s，与该账号的邮箱 %s 不一致。请重新授权并在 Microsoft 页面选择正确的账号（可点击“使用其他账户”）", authorizedEmail, expectedEmail)
+		_ = s.deps.DB.MarkOAuthStateFailed(id, msg)
+		writeJSON(w, 200, map[string]any{"status": "failed", "error": msg})
+		return
+	}
+	finalEmail := expectedEmail
+	if finalEmail == "" {
+		// Microsoft addresses are case-insensitive; normalize so duplicate
+		// checks and future re-auth comparisons match the stored account.
+		authorizedEmail = strings.ToLower(authorizedEmail)
+		if parsed, addrErr := mail.ParseAddress(authorizedEmail); authorizedEmail == "" || addrErr != nil || parsed.Address != authorizedEmail {
+			msg := "未能从 Microsoft 获取授权账号的有效邮箱地址，请重试"
+			_ = s.deps.DB.MarkOAuthStateFailed(id, msg)
+			writeJSON(w, 200, map[string]any{"status": "failed", "error": msg})
+			return
+		}
+		if existing, dupErr := s.deps.DB.GetAccountByEmail(authorizedEmail); dupErr == nil && existing != nil {
+			msg := fmt.Sprintf("授权的账号 %s 已经添加过了。如需添加其他账号，请重新授权并在 Microsoft 页面选择“使用其他账户”", authorizedEmail)
+			_ = s.deps.DB.MarkOAuthStateFailed(id, msg)
+			writeJSON(w, 200, map[string]any{"status": "failed", "error": msg})
+			return
+		}
+		finalEmail = authorizedEmail
+	}
 	encoded, err := oauth.EncodeCredential(*cred)
 	if err != nil {
 		_ = s.deps.DB.MarkOAuthStateFailed(id, err.Error())
@@ -957,11 +1006,11 @@ func (s *Server) handleMicrosoftOAuthPoll(w http.ResponseWriter, r *http.Request
 		writeJSON(w, 500, map[string]any{"error": "保存 OAuth 凭据失败"})
 		return
 	}
-	if err := s.deps.DB.MarkOAuthStateAuthorized(id, secretBlob); err != nil {
+	if err := s.deps.DB.MarkOAuthStateAuthorized(id, secretBlob, finalEmail); err != nil {
 		writeJSON(w, 500, map[string]any{"error": "保存 OAuth 凭据失败"})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"status": "authorized"})
+	writeJSON(w, 200, map[string]any{"status": "authorized", "email": finalEmail})
 }
 
 func (s *Server) handleAccountDelete(w http.ResponseWriter, r *http.Request) {
@@ -1041,7 +1090,7 @@ func (s *Server) handleAccountTest(w http.ResponseWriter, r *http.Request) {
 	}
 	pass, err := "", error(nil)
 	if acc.AuthType == "oauth2" {
-		pass, err = s.oauthAccessToken(acc.SecretBlob)
+		pass, err = s.oauthAccessToken(acc.ID, acc.SecretBlob)
 	} else {
 		pass, err = s.deps.Secrets.DecryptString(acc.SecretBlob)
 	}
@@ -1211,7 +1260,7 @@ func (s *Server) handleMessageRaw(w http.ResponseWriter, r *http.Request) {
 	safe := message.SanitizeHTML(raw, false)
 
 	// Strict CSP: scripts/forms stay disabled while remote mail images can load.
-	csp := "default-src 'none'; img-src 'self' data: https: http:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'"
+	csp := "default-src 'none'; img-src 'self' data: https: http:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
 	w.Header().Set("Content-Security-Policy", csp)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")

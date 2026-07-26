@@ -203,9 +203,15 @@ func collapseWS(s string) string {
 	return strings.Join(out, "\n")
 }
 
-// DecodeMIMEWord decodes encoded-words in headers.
+// DecodeMIMEWord decodes encoded-words in headers. A bare WordDecoder only
+// handles utf-8/us-ascii/iso-8859-1; Chinese providers commonly send subjects
+// as GB2312/GBK/Big5, which would otherwise stay as raw =?GB2312?B?...?= text
+// and break subject-keyword OTP matching.
 func DecodeMIMEWord(s string) string {
 	dec := new(mime.WordDecoder)
+	dec.CharsetReader = func(label string, input io.Reader) (io.Reader, error) {
+		return charset.NewReaderLabel(label, input)
+	}
 	out, err := dec.DecodeHeader(s)
 	if err != nil {
 		return s

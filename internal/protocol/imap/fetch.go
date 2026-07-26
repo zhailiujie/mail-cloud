@@ -133,6 +133,17 @@ func FetchNew(conn AccountConn, folder string, uidValidity uint32, lastUID uint3
 		if err != nil {
 			return nil, err
 		}
+		// RFC 3501: the range n:* always matches the highest-UID message even
+		// when its UID < n, so servers return the newest already-stored message
+		// on every poll. Without this filter it would be re-downloaded each time
+		// and its retention timer reset when re-inserted after cleanup.
+		kept := found[:0]
+		for _, uid := range found {
+			if uint32(uid) > lastUID {
+				kept = append(kept, uid)
+			}
+		}
+		found = kept
 		if len(found) == 0 {
 			return res, nil
 		}
@@ -222,8 +233,12 @@ func dial(conn AccountConn) (*imapclient.Client, error) {
 		return nil, err
 	}
 
-	// Apply overall deadline on the connection.
-	_ = raw.SetDeadline(time.Now().Add(timeout))
+	// Idle timeout instead of one absolute session deadline: a single stalled
+	// read/write still fails after `timeout`, but a large batch that keeps
+	// making progress through a slow proxy is never killed mid-FETCH. An
+	// absolute deadline would abort the same oversized batch on every retry
+	// and wedge the account in a permanent backoff loop.
+	raw = &idleTimeoutConn{Conn: raw, timeout: timeout}
 
 	tlsCfg := &tls.Config{
 		ServerName: conn.Host,
@@ -252,6 +267,22 @@ func dial(conn AccountConn) (*imapclient.Client, error) {
 		_ = raw.Close()
 		return nil, fmt.Errorf("unknown tls_mode %q", conn.TLSMode)
 	}
+}
+
+// idleTimeoutConn pushes the deadline forward on every I/O operation.
+type idleTimeoutConn struct {
+	net.Conn
+	timeout time.Duration
+}
+
+func (c *idleTimeoutConn) Read(p []byte) (int, error) {
+	_ = c.Conn.SetReadDeadline(time.Now().Add(c.timeout))
+	return c.Conn.Read(p)
+}
+
+func (c *idleTimeoutConn) Write(p []byte) (int, error) {
+	_ = c.Conn.SetWriteDeadline(time.Now().Add(c.timeout))
+	return c.Conn.Write(p)
 }
 
 func dialRaw(ctx context.Context, addr string, px *proxy.Config, timeout time.Duration) (net.Conn, error) {
@@ -406,8 +437,14 @@ func extractText(raw []byte, bodyMax int) extractedBody {
 			}
 			b, err := io.ReadAll(io.LimitReader(p.Body, limit))
 			if err != nil {
+				// A part cut mid-stream by the raw fetch cap makes the decoder
+				// fail on its final read; keep whatever was decoded so far
+				// instead of discarding an almost-complete body.
 				parseErr = true
-				continue
+				if len(b) == 0 {
+					continue
+				}
+				partTruncated = true
 			}
 			// Mail clients commonly send Chinese bodies as GBK/GB18030. Decode the
 			// declared charset before HTML stripping and OTP extraction.

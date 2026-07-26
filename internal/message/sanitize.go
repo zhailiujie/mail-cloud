@@ -99,9 +99,11 @@ func sanitizeAttr(el atom.Atom, a html.Attribute, blockRemote bool) (html.Attrib
 	if strings.HasPrefix(key, "on") {
 		return a, false
 	}
-	// Drop namespaced/binding attributes that can carry script.
+	// Drop namespaced/binding attributes that can carry script, plus srcset
+	// variants (multiple comma-separated URLs that the scheme check below
+	// does not parse; img src is enough for mail rendering).
 	switch key {
-	case "srcdoc", "xlink:href", "formaction", "background":
+	case "srcdoc", "xlink:href", "formaction", "background", "srcset", "imagesrcset":
 		return a, false
 	}
 
@@ -130,8 +132,19 @@ func sanitizeAttr(el atom.Atom, a html.Attribute, blockRemote bool) (html.Attrib
 }
 
 func hasDangerScheme(v string) bool {
-	v = strings.TrimLeft(v, " \t\r\n")
-	for _, s := range []string{"javascript:", "vbscript:", "data:text/html", "data:application"} {
+	// HTML entity decoding happens before we see the value, and browsers
+	// strip ASCII control characters and whitespace anywhere inside a URL
+	// when navigating — "jav\tascript:" is live javascript:. Remove them all
+	// before matching, not just a leading run.
+	var b strings.Builder
+	b.Grow(len(v))
+	for i := 0; i < len(v); i++ {
+		if v[i] > 0x20 {
+			b.WriteByte(v[i])
+		}
+	}
+	v = strings.ToLower(b.String())
+	for _, s := range []string{"javascript:", "vbscript:", "data:text/html", "data:application", "data:image/svg"} {
 		if strings.HasPrefix(v, s) {
 			return true
 		}

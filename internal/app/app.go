@@ -53,7 +53,7 @@ func Run(cfgPath string) error {
 	var sec *secrets.Manager
 	switch strings.ToLower(cfg.MasterKeySource) {
 	case "env":
-		sec, err = secrets.LoadFromEnv("MAIL_CLOUD_MASTER_KEY")
+		sec, err = secrets.LoadFromEnv("MAIL_CLOUD_MASTER_KEY", cfg.MasterSaltPath(), cfg.DBPath())
 	default:
 		sec, err = secrets.LoadOrCreate(cfg.MasterKeyPath())
 	}
@@ -86,6 +86,10 @@ func Run(cfgPath string) error {
 		Addr:              cfg.Listen,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		// Form posts are small; attachment downloads are writes, so no
+		// WriteTimeout (IMAP-backed streams can legitimately take minutes).
+		ReadTimeout: 60 * time.Second,
+		IdleTimeout: 120 * time.Second,
 	}
 
 	errCh := make(chan error, 1)
@@ -109,7 +113,12 @@ func Run(cfgPath string) error {
 	cancel()
 	shutdownCtx, c2 := context.WithTimeout(context.Background(), 30*time.Second)
 	defer c2()
-	_ = httpSrv.Shutdown(shutdownCtx)
+	if err := httpSrv.Shutdown(shutdownCtx); err != nil {
+		// Force-close stragglers so the deferred db.Close() cannot run
+		// underneath still-active handlers.
+		log.Warn("http shutdown incomplete, forcing close", "err", err)
+		_ = httpSrv.Close()
+	}
 	return nil
 }
 

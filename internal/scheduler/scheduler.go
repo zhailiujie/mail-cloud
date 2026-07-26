@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"math/rand"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -715,32 +716,5 @@ func (s *Scheduler) markTemporaryFailureIfCurrent(acc *storage.Account, epoch ui
 }
 
 func containsFold(s, sub string) bool {
-	return stringsContainsFold(s, sub)
-}
-
-func stringsContainsFold(s, sub string) bool {
-	s = toLower(s)
-	sub = toLower(sub)
-	return len(sub) == 0 || (len(s) >= len(sub) && indexOf(s, sub) >= 0)
-}
-
-func toLower(s string) string {
-	b := make([]byte, len(s))
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c >= 'A' && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		b[i] = c
-	}
-	return string(b)
-}
-
-func indexOf(s, sub string) int {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return i
-		}
-	}
-	return -1
+	return strings.Contains(strings.ToLower(s), strings.ToLower(sub))
 }

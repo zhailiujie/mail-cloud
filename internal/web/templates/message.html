@@ -122,7 +122,21 @@
               .then(function(body){ render(body.attachments || []); })
               .catch(function(error){ showError(error.message || '读取附件失败'); });
           }
-          load();
+          // Listing attachments requires a live IMAP connection to the mail
+          // server (login + select, possibly via proxy), so it only runs on
+          // demand instead of on every message open.
+          function showLoadButton(){
+            panel.hidden = false;
+            status.textContent = '';
+            list.replaceChildren();
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'secondary sm';
+            btn.textContent = '查看附件';
+            btn.addEventListener('click', load);
+            list.appendChild(btn);
+          }
+          showLoadButton();
         })();
       </script>
       {{if .HasHTML}}

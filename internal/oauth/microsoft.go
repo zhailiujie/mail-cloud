@@ -2,6 +2,7 @@ package oauth
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,9 +14,14 @@ import (
 )
 
 const (
-	deviceCodeEndpoint = "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode"
-	tokenEndpoint      = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token"
-	microsoftScopes    = "offline_access https://outlook.office.com/IMAP.AccessAsUser.All"
+	deviceCodeEndpoint = "https://login.microsoftonline.com/common/oauth2/v2.0/devicecode"
+	tokenEndpoint      = "https://login.microsoftonline.com/common/oauth2/v2.0/token"
+	// openid/profile/email make the token endpoint return an id_token, which
+	// identifies the mailbox that was actually authorized in the browser.
+	microsoftScopes = "openid profile email offline_access https://outlook.office.com/IMAP.AccessAsUser.All"
+	// Refresh keeps the pre-existing scope set so credentials issued before
+	// the OIDC scopes were added keep refreshing without re-consent.
+	microsoftRefreshScopes = "offline_access https://outlook.office.com/IMAP.AccessAsUser.All"
 )
 
 var (
@@ -32,6 +38,9 @@ type Credential struct {
 	RefreshToken string    `json:"refresh_token"`
 	TokenType    string    `json:"token_type"`
 	ExpiresAt    time.Time `json:"expires_at"`
+	// Email is the account address extracted from the id_token, when present.
+	// Empty for credentials issued before the OIDC scopes were requested.
+	Email string `json:"email,omitempty"`
 }
 
 // DeviceAuthorization is returned when a Microsoft device flow starts.
@@ -121,7 +130,7 @@ func (c *Client) Refresh(ctx context.Context, credential Credential) (*Credentia
 		"client_id":     {c.ClientID},
 		"grant_type":    {"refresh_token"},
 		"refresh_token": {credential.RefreshToken},
-		"scope":         {microsoftScopes},
+		"scope":         {microsoftRefreshScopes},
 	}
 	return c.requestToken(ctx, values, credential.RefreshToken)
 }
@@ -182,6 +191,7 @@ func (c *Client) requestToken(ctx context.Context, values url.Values, previousRe
 		RefreshToken string `json:"refresh_token"`
 		TokenType    string `json:"token_type"`
 		ExpiresIn    int    `json:"expires_in"`
+		IDToken      string `json:"id_token"`
 	}
 	if err := json.Unmarshal(body, &token); err != nil {
 		return nil, fmt.Errorf("decode microsoft token: %w", err)
@@ -201,7 +211,33 @@ func (c *Client) requestToken(ctx context.Context, values url.Values, previousRe
 	return &Credential{
 		AccessToken: token.AccessToken, RefreshToken: token.RefreshToken,
 		TokenType: token.TokenType, ExpiresAt: time.Now().UTC().Add(time.Duration(token.ExpiresIn) * time.Second),
+		Email: emailFromIDToken(token.IDToken),
 	}, nil
+}
+
+// emailFromIDToken extracts the authorized account's address from an id_token
+// without signature verification: the token arrived over TLS directly from the
+// Microsoft token endpoint and is only used to warn about account mismatches.
+func emailFromIDToken(idToken string) string {
+	parts := strings.Split(idToken, ".")
+	if len(parts) != 3 {
+		return ""
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return ""
+	}
+	var claims struct {
+		Email             string `json:"email"`
+		PreferredUsername string `json:"preferred_username"`
+	}
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return ""
+	}
+	if email := strings.TrimSpace(claims.Email); email != "" {
+		return email
+	}
+	return strings.TrimSpace(claims.PreferredUsername)
 }
 
 func (c *Client) postForm(ctx context.Context, endpoint string, values url.Values, target any) error {

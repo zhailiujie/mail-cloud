@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -65,6 +66,27 @@ func (db *DB) execPragmas() error {
 	return nil
 }
 
+type migrationFile struct {
+	version int
+	name    string
+	body    []byte
+}
+
+// migrationVersion parses the numeric filename prefix (e.g. "003_x.sql" → 3).
+// Versions come from the filename, never from sort position, so adding or
+// removing files can never renumber (and re-run) already-applied migrations.
+func migrationVersion(name string) (int, error) {
+	digits := 0
+	for digits < len(name) && name[digits] >= '0' && name[digits] <= '9' {
+		digits++
+	}
+	v, err := strconv.Atoi(name[:max(digits, 0)])
+	if digits == 0 || err != nil || v <= 0 {
+		return 0, fmt.Errorf("migration %s lacks a positive numeric version prefix", name)
+	}
+	return v, nil
+}
+
 func (db *DB) migrate() error {
 	if _, err := db.sql.Exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
 		version INTEGER PRIMARY KEY,
@@ -72,62 +94,82 @@ func (db *DB) migrate() error {
 	)`); err != nil {
 		return err
 	}
-
-	// Prefer embedded SQL from this package; fall back to reading ../migrations if present at build time via embed.
-	entries, err := migrationFS.ReadDir("migrations")
+	files, err := loadEmbeddedMigrations()
 	if err != nil {
 		// Fallback: load from disk relative to working dir (dev).
-		return db.migrateFromDisk()
-	}
-	var names []string
-	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") {
-			names = append(names, e.Name())
+		files, err = loadDiskMigrations()
+		if err != nil {
+			return err
 		}
 	}
-	sort.Strings(names)
-	for i, name := range names {
-		version := i + 1
-		var exists int
-		err := db.sql.QueryRow(`SELECT COUNT(1) FROM schema_migrations WHERE version=?`, version).Scan(&exists)
-		if err != nil {
-			return err
+	seen := make(map[int]string, len(files))
+	for _, f := range files {
+		if prev, dup := seen[f.version]; dup {
+			return fmt.Errorf("migrations %s and %s share version %d", prev, f.name, f.version)
 		}
-		if exists > 0 {
-			continue
-		}
-		body, err := migrationFS.ReadFile("migrations/" + name)
-		if err != nil {
-			return err
-		}
-		tx, err := db.sql.Begin()
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(string(body)); err != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("migration %s: %w", name, err)
-		}
-		if _, err := tx.Exec(`INSERT INTO schema_migrations(version, applied_at) VALUES(?, ?)`,
-			version, time.Now().UTC().Format(time.RFC3339)); err != nil {
-			_ = tx.Rollback()
-			return err
-		}
-		if err := tx.Commit(); err != nil {
+		seen[f.version] = f.name
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].version < files[j].version })
+	for _, f := range files {
+		if err := db.applyMigration(f); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (db *DB) migrateFromDisk() error {
-	// Dev fallback when embed path differs.
-	data, err := os.ReadFile("internal/storage/migrations/001_init.sql")
+func loadEmbeddedMigrations() ([]migrationFile, error) {
+	entries, err := migrationFS.ReadDir("migrations")
 	if err != nil {
-		return fmt.Errorf("no embedded migrations and cannot read internal/storage/migrations/001_init.sql: %w", err)
+		return nil, err
 	}
+	var files []migrationFile
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
+			continue
+		}
+		version, err := migrationVersion(e.Name())
+		if err != nil {
+			return nil, err
+		}
+		body, err := migrationFS.ReadFile("migrations/" + e.Name())
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, migrationFile{version: version, name: e.Name(), body: body})
+	}
+	return files, nil
+}
+
+func loadDiskMigrations() ([]migrationFile, error) {
+	const dir = "internal/storage/migrations"
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("no embedded migrations and cannot read %s: %w", dir, err)
+	}
+	var files []migrationFile
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
+			continue
+		}
+		version, err := migrationVersion(e.Name())
+		if err != nil {
+			return nil, err
+		}
+		body, err := os.ReadFile(dir + "/" + e.Name())
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, migrationFile{version: version, name: e.Name(), body: body})
+	}
+	return files, nil
+}
+
+func (db *DB) applyMigration(f migrationFile) error {
 	var exists int
-	_ = db.sql.QueryRow(`SELECT COUNT(1) FROM schema_migrations WHERE version=1`).Scan(&exists)
+	if err := db.sql.QueryRow(`SELECT COUNT(1) FROM schema_migrations WHERE version=?`, f.version).Scan(&exists); err != nil {
+		return err
+	}
 	if exists > 0 {
 		return nil
 	}
@@ -135,12 +177,12 @@ func (db *DB) migrateFromDisk() error {
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(string(data)); err != nil {
+	if _, err := tx.Exec(string(f.body)); err != nil {
 		_ = tx.Rollback()
-		return err
+		return fmt.Errorf("migration %s: %w", f.name, err)
 	}
-	if _, err := tx.Exec(`INSERT INTO schema_migrations(version, applied_at) VALUES(1, ?)`,
-		time.Now().UTC().Format(time.RFC3339)); err != nil {
+	if _, err := tx.Exec(`INSERT INTO schema_migrations(version, applied_at) VALUES(?, ?)`,
+		f.version, time.Now().UTC().Format(time.RFC3339)); err != nil {
 		_ = tx.Rollback()
 		return err
 	}

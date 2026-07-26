@@ -45,6 +45,11 @@ func Load(path string) (Config, error) {
 	if err != nil {
 		return cfg, fmt.Errorf("data_dir: %w", err)
 	}
+	// The path is interpolated into the SQLite file: URI; '?' or '#' would
+	// silently truncate it and open a database at the wrong location.
+	if strings.ContainsAny(abs, "?#") {
+		return cfg, fmt.Errorf("data_dir must not contain '?' or '#': %s", abs)
+	}
 	cfg.DataDir = abs
 	return cfg, nil
 }
@@ -76,9 +81,10 @@ func (c Config) EnsureDataDir() error {
 }
 
 // Paths derived from data_dir.
-func (c Config) DBPath() string        { return filepath.Join(c.DataDir, "data.db") }
-func (c Config) MasterKeyPath() string { return filepath.Join(c.DataDir, "master.key") }
-func (c Config) LockPath() string      { return filepath.Join(c.DataDir, "instance.lock") }
+func (c Config) DBPath() string         { return filepath.Join(c.DataDir, "data.db") }
+func (c Config) MasterKeyPath() string  { return filepath.Join(c.DataDir, "master.key") }
+func (c Config) MasterSaltPath() string { return filepath.Join(c.DataDir, "master.salt") }
+func (c Config) LockPath() string       { return filepath.Join(c.DataDir, "instance.lock") }
 
 // WriteExample writes a starter config if missing.
 func WriteExample(path string) error {

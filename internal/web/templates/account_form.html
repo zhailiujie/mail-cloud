@@ -75,7 +75,7 @@
           <p class="field-help" id="credential-hint">选择邮箱类型后显示凭据说明。</p>
           <div id="microsoft-oauth" class="oauth-panel" hidden>
             <button type="button" id="oauth-start">开始 Microsoft 授权</button>
-            <span id="oauth-status" class="field-help">点击后按提示在 Microsoft 页面完成登录。</span>
+            <span id="oauth-status" class="field-help">点击后按提示在 Microsoft 页面完成登录，授权后自动识别并填入邮箱地址。</span>
             <div id="oauth-details" hidden>
               <p>授权地址：<a id="oauth-link" href="#" target="_blank" rel="noopener">打开 Microsoft 授权页面</a></p>
               <p>设备代码：<code id="oauth-code"></code></p>
@@ -301,7 +301,9 @@
   oauthStart.addEventListener('click', function () {
     oauthStart.disabled = true;
     oauthStatus.textContent = '正在获取 Microsoft 授权码...';
-    fetch('/mail/accounts/oauth/microsoft/start', {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: new URLSearchParams({csrf: '{{.CSRF}}', email: email.value})})
+    // New accounts leave email empty: the server adopts the address of whichever
+    // account gets authorized, so no upfront email (or matching) is required.
+    fetch('/mail/accounts/oauth/microsoft/start', {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: new URLSearchParams({csrf: '{{.CSRF}}', email: isNew ? '' : email.value})})
       .then(function (res) { return res.json().then(function (body) { if (!res.ok) throw new Error(body.error || '授权启动失败'); return body; }); })
       .then(function (body) {
         oauthState.value = body.state;
@@ -311,7 +313,12 @@
         oauthStatus.textContent = body.message || '请打开授权地址完成登录，页面会自动检查状态。';
         pollTimer = setInterval(function () {
           fetch('/mail/accounts/oauth/microsoft/poll?state=' + encodeURIComponent(body.state)).then(function (res) { return res.json(); }).then(function (result) {
-            if (result.status === 'authorized') { hasOAuthCredential = true; oauthStatus.textContent = 'Microsoft 已授权，可以保存账号。'; clearInterval(pollTimer); oauthStart.hidden = true; setProvider(false); }
+            if (result.status === 'authorized') {
+              hasOAuthCredential = true;
+              if (result.email) { email.value = result.email; email.readOnly = true; }
+              oauthStatus.textContent = result.email ? ('已授权账号 ' + result.email + '，可以保存。') : 'Microsoft 已授权，可以保存账号。';
+              clearInterval(pollTimer); oauthStart.hidden = true; setProvider(false);
+            }
             else if (result.status === 'failed') { oauthStatus.textContent = result.error || '授权失败'; clearInterval(pollTimer); oauthStart.disabled = false; }
           });
         }, Math.max(3000, (body.interval || 5) * 1000));

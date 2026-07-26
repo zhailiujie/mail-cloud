@@ -2,7 +2,9 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"strconv"
 	"time"
@@ -101,7 +103,10 @@ func (c Config) Dial(network, address string, timeout time.Duration) (net.Conn, 
 	return c.DialContext(ctx, network, address)
 }
 
-// TestTCP checks that the SOCKS5 server accepts connections (does not require target).
+// TestTCP verifies the endpoint by completing the SOCKS5 method-selection
+// handshake (and username/password auth when configured). A bare TCP accept
+// cannot distinguish a SOCKS proxy from any other listener, and would report
+// wrong credentials as healthy.
 func (c Config) TestTCP(timeout time.Duration) error {
 	if timeout <= 0 {
 		timeout = 10 * time.Second
@@ -111,6 +116,47 @@ func (c Config) TestTCP(timeout time.Duration) error {
 	if err != nil {
 		return fmt.Errorf("proxy tcp: %w", err)
 	}
-	_ = conn.Close()
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(timeout))
+
+	method := byte(0x00) // no auth
+	if c.Username != "" || c.Password != "" {
+		method = 0x02 // username/password (RFC 1929)
+	}
+	if _, err := conn.Write([]byte{0x05, 0x01, method}); err != nil {
+		return fmt.Errorf("socks5 greeting: %w", err)
+	}
+	resp := make([]byte, 2)
+	if _, err := io.ReadFull(conn, resp); err != nil {
+		return fmt.Errorf("socks5 greeting response: %w", err)
+	}
+	if resp[0] != 0x05 {
+		return fmt.Errorf("not a SOCKS5 server (version byte %d)", resp[0])
+	}
+	if resp[1] != method {
+		if resp[1] == 0xFF {
+			return errors.New("socks5: server rejected auth method (check username/password settings)")
+		}
+		return fmt.Errorf("socks5: unexpected auth method %d", resp[1])
+	}
+	if method == 0x02 {
+		if len(c.Username) > 255 || len(c.Password) > 255 {
+			return errors.New("socks5: username/password exceeds 255 bytes")
+		}
+		req := make([]byte, 0, 3+len(c.Username)+len(c.Password))
+		req = append(req, 0x01, byte(len(c.Username)))
+		req = append(req, c.Username...)
+		req = append(req, byte(len(c.Password)))
+		req = append(req, c.Password...)
+		if _, err := conn.Write(req); err != nil {
+			return fmt.Errorf("socks5 auth: %w", err)
+		}
+		if _, err := io.ReadFull(conn, resp); err != nil {
+			return fmt.Errorf("socks5 auth response: %w", err)
+		}
+		if resp[1] != 0x00 {
+			return errors.New("socks5: authentication failed")
+		}
+	}
 	return nil
 }

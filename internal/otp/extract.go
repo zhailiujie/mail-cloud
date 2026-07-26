@@ -31,6 +31,8 @@ func Extract(subject, body string) []Candidate {
 	if text == "" {
 		return nil
 	}
+	// Lowered once; keywordDistance would otherwise re-lowercase a suffix of
+	// the full text per keyword occurrence (quadratic on large bodies).
 	lower := strings.ToLower(text)
 	seen := map[string]Candidate{}
 
@@ -65,9 +67,10 @@ func Extract(subject, body string) []Candidate {
 				}
 			}
 		}
-		// Only keep digits that have a keyword hit (confidence reaches >=0.75 via
-		// keyword path) or the subject itself contains the number and boosted it.
-		// Numbers without any keyword context are never surfaced to the user.
+		// Only keep digits that have a keyword hit (confidence reaches >=0.75
+		// via the keyword path). The 0.05 subject boost alone can never lift a
+		// keywordless number (0.3) over this gate — numbers without keyword
+		// context are never surfaced to the user.
 		if conf < 0.6 {
 			continue
 		}
@@ -109,7 +112,6 @@ func Extract(subject, body string) []Candidate {
 		}
 	}
 
-	_ = lower
 	out := make([]Candidate, 0, len(seen))
 	for _, c := range seen {
 		out = append(out, c)
@@ -140,9 +142,9 @@ func Extract(subject, body string) []Candidate {
 	// Keep only the explicit candidate closest to a verification keyword so that
 	// unrelated dates, order numbers, etc. from the same mail are suppressed.
 	best := explicit[0]
-	bestDistance := keywordDistance(text, best.Value)
+	bestDistance := keywordDistance(lower, best.Value)
 	for _, candidate := range explicit[1:] {
-		distance := keywordDistance(text, candidate.Value)
+		distance := keywordDistance(lower, candidate.Value)
 		if distance < bestDistance {
 			best, bestDistance = candidate, distance
 		}
@@ -160,16 +162,18 @@ func isCSSContext(text string, start, end int) bool {
 	return false
 }
 
-func keywordDistance(text, value string) int {
-	valueAt := strings.Index(text, value)
+// keywordDistance operates on the pre-lowered text (keywords are lowercase
+// already) so no per-occurrence lowercased copies are allocated.
+func keywordDistance(lowerText, value string) int {
+	valueAt := strings.Index(lowerText, strings.ToLower(value))
 	if valueAt < 0 {
-		return len(text)
+		return len(lowerText)
 	}
-	best := len(text)
+	best := len(lowerText)
 	for _, keyword := range keywords {
 		from := 0
 		for {
-			at := strings.Index(strings.ToLower(text[from:]), strings.ToLower(keyword))
+			at := strings.Index(lowerText[from:], keyword)
 			if at < 0 {
 				break
 			}
@@ -182,7 +186,7 @@ func keywordDistance(text, value string) int {
 				best = distance
 			}
 			from = at + len(keyword)
-			if from >= len(text) {
+			if from >= len(lowerText) {
 				break
 			}
 		}

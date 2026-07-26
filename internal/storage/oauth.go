@@ -56,10 +56,13 @@ func (db *DB) TouchOAuthStatePoll(id string, intervalSec int) error {
 	})
 }
 
-func (db *DB) MarkOAuthStateAuthorized(id string, secretBlob []byte) error {
+// MarkOAuthStateAuthorized stores the credential and the mailbox address the
+// authorization actually belongs to (extracted from the id_token), so account
+// creation can adopt it without the user typing an email upfront.
+func (db *DB) MarkOAuthStateAuthorized(id string, secretBlob []byte, email string) error {
 	return db.WithWrite(func(tx *sql.Tx) error {
-		_, err := tx.Exec(`UPDATE oauth_states SET secret_blob=?, status='authorized', error_message='', updated_at=? WHERE id=?`,
-			secretBlob, Now(), id)
+		_, err := tx.Exec(`UPDATE oauth_states SET secret_blob=?, email=?, status='authorized', error_message='', updated_at=? WHERE id=?`,
+			secretBlob, email, Now(), id)
 		return err
 	})
 }

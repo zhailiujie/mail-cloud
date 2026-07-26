@@ -131,7 +131,7 @@ ok
 
 ## 版本与 Release
 
-项目根目录的 `VERSION` 是发布版本号，例如 `0.2.1`。代码推送到 `master` 后，GitHub Actions 会检查对应的 `v0.2.1` Release：
+项目根目录的 `VERSION` 是发布版本号，例如 `0.3.0`。代码推送到 `master` 后，GitHub Actions 会检查对应的 `v0.3.0` Release：
 
 - Release 不存在：构建并发布 Windows amd64 EXE、Linux amd64 免环境 tar.gz 和 SHA-256 校验文件。
 - Release 已存在：本次推送不重复发布。
@@ -140,8 +140,8 @@ ok
 Linux 包内的 `mail-cloud` 是静态单文件程序，解压后可直接运行：
 
 ```bash
-tar -xzf mail-cloud-0.2.1-linux-amd64.tar.gz
-cd mail-cloud-0.2.1-linux-amd64
+tar -xzf mail-cloud-0.3.0-linux-amd64.tar.gz
+cd mail-cloud-0.3.0-linux-amd64
 ./mail-cloud
 ```
 

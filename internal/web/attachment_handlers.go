@@ -91,7 +91,7 @@ func (s *Server) attachmentSource(messageID int64) (*storage.Message, imapclient
 	}
 	credential := ""
 	if acc.AuthType == "oauth2" {
-		credential, err = s.oauthAccessToken(acc.SecretBlob)
+		credential, err = s.oauthAccessToken(acc.ID, acc.SecretBlob)
 	} else {
 		credential, err = s.deps.Secrets.DecryptString(acc.SecretBlob)
 	}

@@ -180,15 +180,8 @@ func (s *Server) parseProxyForm(r *http.Request, existing *storage.ProxyProfile)
 	name := strings.TrimSpace(r.FormValue("name"))
 	host := strings.TrimSpace(r.FormValue("host"))
 	port, _ := strconv.Atoi(r.FormValue("port"))
-	if name == "" {
-		return existing, "名称不能为空"
-	}
-	if host == "" {
-		return existing, "主机不能为空"
-	}
-	if port <= 0 || port > 65535 {
-		return existing, "端口无效"
-	}
+	// Always return a populated profile: the error paths re-render the form,
+	// and the template dereferences .Proxy unconditionally.
 	p := &storage.ProxyProfile{
 		Name:     name,
 		Host:     host,
@@ -197,6 +190,15 @@ func (s *Server) parseProxyForm(r *http.Request, existing *storage.ProxyProfile)
 	}
 	if existing != nil {
 		p.ID = existing.ID
+	}
+	if name == "" {
+		return p, "名称不能为空"
+	}
+	if host == "" {
+		return p, "主机不能为空"
+	}
+	if port <= 0 || port > 65535 {
+		return p, "端口无效"
 	}
 	return p, ""
 }

@@ -69,6 +69,15 @@ func (l *loginLimiter) Fail(r *http.Request) {
 	defer l.mu.Unlock()
 	key := l.clientKey(r)
 	now := time.Now()
+	// Opportunistic sweep: entries for one-shot scanner IPs are otherwise
+	// never removed, so the map would grow without bound on a public IP.
+	if len(l.fails) >= 1024 {
+		for k, st := range l.fails {
+			if now.Sub(st.first) > l.window && now.After(st.lockedUntil) {
+				delete(l.fails, k)
+			}
+		}
+	}
 	st := l.fails[key]
 	if st == nil || now.Sub(st.first) > l.window {
 		l.fails[key] = &failState{count: 1, first: now}
