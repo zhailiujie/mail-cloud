@@ -89,10 +89,27 @@ func New(d Deps) *Server {
 		"add":        func(a, b int) int { return a + b },
 		"join":       strings.Join,
 		"statusText": accountStateText,
+		"chinaTime":  formatChinaTime,
 	}
 	tpl := template.New("").Funcs(funcMap)
 	tpl = template.Must(tpl.ParseFS(assets, "templates/*.html"))
 	return &Server{deps: d, tpl: tpl, loginL: newLoginLimiter()}
+}
+
+var chinaStandardTime = time.FixedZone("CST", 8*60*60)
+
+func formatChinaTime(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "-"
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02 15:04:05"} {
+		parsed, err := time.Parse(layout, value)
+		if err == nil {
+			return parsed.In(chinaStandardTime).Format("2006-01-02 15:04:05")
+		}
+	}
+	return value
 }
 
 // Handler returns the root mux.

@@ -33,7 +33,7 @@
               <td><span class="badge">{{.Provider}}</span></td>
               <td>{{if .Enabled}}<span class="dot green"></span>是{{else}}<span class="dot"></span>否{{end}}</td>
               <td><span class="badge">{{statusText .State}}</span></td>
-              <td class="muted">{{if .LastSuccessAt.Valid}}{{.LastSuccessAt.String}}{{else}}-{{end}}</td>
+              <td class="muted">{{if .LastSuccessAt.Valid}}{{chinaTime .LastSuccessAt.String}}{{else}}-{{end}}</td>
               <td class="err">{{.LastErrorCode}}</td>
               <td>
                 <div class="actions">

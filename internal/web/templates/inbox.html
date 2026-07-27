@@ -44,7 +44,7 @@
           <tbody>
           {{range .Messages}}
             <tr>
-              <td class="muted">{{.ReceivedAt}}</td>
+              <td class="muted">{{chinaTime .ReceivedAt}}</td>
               <td>{{.AccountEmail}}</td>
               <td>{{.FromAddr}}</td>
               <td><a href="/mail/inbox/view?id={{.ID}}">{{if .Subject}}{{.Subject}}{{else}}(无主题){{end}}</a></td>

@@ -42,7 +42,7 @@
           <div class="meta-row"><span class="meta-label">账号</span><span>{{.Message.AccountEmail}}</span></div>
           <div class="meta-row"><span class="meta-label">发件人</span><span>{{.Message.FromAddr}}</span></div>
           <div class="meta-row"><span class="meta-label">收件人</span><span>{{.Message.ToAddrs}}</span></div>
-          <div class="meta-row"><span class="meta-label">时间</span><span class="muted">{{.Message.ReceivedAt}}</span></div>
+          <div class="meta-row"><span class="meta-label">时间</span><span class="muted">{{chinaTime .Message.ReceivedAt}}</span></div>
         </div>
       </div>
       <div id="attachmentPanel" class="panel attachment-panel" hidden>

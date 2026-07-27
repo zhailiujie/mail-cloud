@@ -31,7 +31,7 @@
           <tbody id="events-body">
           {{range .Events}}
             <tr data-level="{{.Level}}">
-              <td class="muted">{{.CreatedAt}}</td>
+              <td class="muted">{{chinaTime .CreatedAt}}</td>
               <td><span class="badge {{if eq .Level "error"}}red{{else if eq .Level "warn"}}warn{{else}}{{end}}">{{.Level}}</span></td>
               <td><code>{{.Code}}</code></td>
               <td>{{.Message}}</td>
