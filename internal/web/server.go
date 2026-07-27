@@ -875,6 +875,10 @@ func (s *Server) handleMicrosoftOAuthStart(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	_ = r.ParseForm()
+	if r.FormValue("imap_ready") != "1" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请先登录 Outlook 网页版完成邮箱初始化、开启 IMAP，并勾选确认"})
+		return
+	}
 	// Email is optional: when empty (new-account flow) the address is adopted
 	// from the id_token after authorization; when set (re-auth of an existing
 	// account) the authorized account must match it.

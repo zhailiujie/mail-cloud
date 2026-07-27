@@ -1089,6 +1089,38 @@ label.check input { width: auto; }
   line-height: 1.55;
   margin: 0.45rem 0 0;
 }
+.oauth-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.7rem;
+  margin-top: 0.9rem;
+}
+.oauth-panel[hidden] { display: none; }
+.oauth-prerequisite {
+  width: 100%;
+  padding: 0.85rem 1rem;
+  border: 1px solid rgba(245,158,11,.35);
+  border-radius: 9px;
+  background: rgba(245,158,11,.08);
+  color: var(--text2);
+  font-size: 0.82rem;
+  line-height: 1.6;
+}
+.oauth-prerequisite > strong {
+  display: block;
+  margin-bottom: 0.35rem;
+  color: #fbbf24;
+}
+.oauth-prerequisite ol {
+  margin: 0 0 0.65rem 1.1rem;
+  padding: 0;
+}
+.oauth-ready-check {
+  align-items: flex-start !important;
+  font-weight: 600 !important;
+}
+.oauth-ready-check input { margin-top: 0.22rem; }
 .alert.compact {
   margin: 0.9rem 0 0;
 }

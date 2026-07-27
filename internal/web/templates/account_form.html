@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{if .IsNew}}添加{{else}}编辑{{end}}账号 · mail-cloud</title>
   <link rel="icon" href="/mail/static/favicon.ico?v=2" type="image/x-icon">
-  <link rel="stylesheet" href="/mail/static/style.css">
+  <link rel="stylesheet" href="/mail/static/style.css?v=3">
   <script src="/mail/static/theme.js"></script>
 </head>
 <body>
@@ -74,8 +74,20 @@
           </div>
           <p class="field-help" id="credential-hint">选择邮箱类型后显示凭据说明。</p>
           <div id="microsoft-oauth" class="oauth-panel" hidden>
+            <div class="oauth-prerequisite" role="note">
+              <strong>授权前必须先完成 Outlook 邮箱准备</strong>
+              <ol>
+                <li><a href="https://outlook.live.com/mail/" target="_blank" rel="noopener">登录 Outlook 网页版</a>，确认能够正常进入收件箱并完成首次初始化。</li>
+                <li>进入“设置 → 邮件 → 转发和 IMAP”，开启“让设备和应用使用 IMAP”。</li>
+                <li>确认该地址是独立邮箱账号；同一 Microsoft 账号下的邮箱别名不能作为两个独立 IMAP 账号添加。</li>
+              </ol>
+              <label class="check oauth-ready-check">
+                <input type="checkbox" id="oauth-imap-ready" value="1">
+                <span>我已确认收件箱可用，并且已经开启 IMAP</span>
+              </label>
+            </div>
             <button type="button" id="oauth-start">开始 Microsoft 授权</button>
-            <span id="oauth-status" class="field-help">点击后按提示在 Microsoft 页面完成登录，授权后自动识别并填入邮箱地址。</span>
+            <span id="oauth-status" class="field-help">完成上面的准备并勾选确认后，才能开始 Microsoft 授权。</span>
             <div id="oauth-details" hidden>
               <p>授权地址：<a id="oauth-link" href="#" target="_blank" rel="noopener">打开 Microsoft 授权页面</a></p>
               <p>设备代码：<code id="oauth-code"></code></p>
@@ -204,6 +216,7 @@
   var submitButtons = document.querySelectorAll('button[name="submit_action"]');
   var oauthPanel = document.getElementById('microsoft-oauth');
   var oauthStart = document.getElementById('oauth-start');
+  var oauthIMAPReady = document.getElementById('oauth-imap-ready');
   var oauthStatus = document.getElementById('oauth-status');
   var oauthDetails = document.getElementById('oauth-details');
   var oauthLink = document.getElementById('oauth-link');
@@ -239,7 +252,7 @@
     var isMicrosoft = selected && (option.value === 'microsoft' || option.value === 'hotmail');
     var oauthSelected = isMicrosoft && auth.value === 'oauth2';
     oauthPanel.hidden = !oauthSelected;
-    oauthStart.disabled = !available;
+    oauthStart.disabled = !available || !oauthIMAPReady.checked;
     if (oauthSelected) {
       secret.required = false;
       if (hasOAuthCredential && !oauthState.value) oauthStatus.textContent = '已有 OAuth2 凭据，可直接保存或测试。';
@@ -298,12 +311,13 @@
   });
   proxyMode.addEventListener('change', updateProxy);
   auth.addEventListener('change', function () { setProvider(false); });
+  oauthIMAPReady.addEventListener('change', function () { setProvider(false); });
   oauthStart.addEventListener('click', function () {
     oauthStart.disabled = true;
     oauthStatus.textContent = '正在获取 Microsoft 授权码...';
     // New accounts leave email empty: the server adopts the address of whichever
     // account gets authorized, so no upfront email (or matching) is required.
-    fetch('/mail/accounts/oauth/microsoft/start', {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: new URLSearchParams({csrf: '{{.CSRF}}', email: isNew ? '' : email.value})})
+    fetch('/mail/accounts/oauth/microsoft/start', {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: new URLSearchParams({csrf: '{{.CSRF}}', email: isNew ? '' : email.value, imap_ready: oauthIMAPReady.checked ? '1' : '0'})})
       .then(function (res) { return res.json().then(function (body) { if (!res.ok) throw new Error(body.error || '授权启动失败'); return body; }); })
       .then(function (body) {
         oauthState.value = body.state;
@@ -319,10 +333,10 @@
               oauthStatus.textContent = result.email ? ('已授权账号 ' + result.email + '，可以保存。') : 'Microsoft 已授权，可以保存账号。';
               clearInterval(pollTimer); oauthStart.hidden = true; setProvider(false);
             }
-            else if (result.status === 'failed') { oauthStatus.textContent = result.error || '授权失败'; clearInterval(pollTimer); oauthStart.disabled = false; }
+            else if (result.status === 'failed') { oauthStatus.textContent = result.error || '授权失败'; clearInterval(pollTimer); oauthStart.disabled = !oauthIMAPReady.checked; }
           });
         }, Math.max(3000, (body.interval || 5) * 1000));
-      }).catch(function (err) { oauthStatus.textContent = err.message; oauthStart.disabled = false; });
+      }).catch(function (err) { oauthStatus.textContent = err.message; oauthStart.disabled = !oauthIMAPReady.checked; });
   });
   setProvider(false);
   updateProxy();

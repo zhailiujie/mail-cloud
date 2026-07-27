@@ -214,9 +214,20 @@ func authenticate(c *imapclient.Client, conn AccountConn) error {
 		if conn.AccessToken == "" {
 			return fmt.Errorf("oauth access token is empty")
 		}
-		return c.Authenticate(&xoauth2Client{email: conn.Email, token: conn.AccessToken})
+		err := c.Authenticate(&xoauth2Client{email: conn.Email, token: conn.AccessToken})
+		return explainOAuthAuthError(err)
 	}
 	return c.Login(conn.Email, conn.Password).Wait()
+}
+
+func explainOAuthAuthError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if strings.Contains(strings.ToLower(err.Error()), "user is authenticated but not connected") {
+		return fmt.Errorf("Microsoft OAuth 已授权，但 Outlook 邮箱无法建立 IMAP 会话；请先登录 Outlook 网页版完成邮箱初始化，并在“设置 → 邮件 → 转发和 IMAP”中开启 IMAP；如果该地址只是另一个 Microsoft 账号的别名，则不能作为独立邮箱添加: %w", err)
+	}
+	return err
 }
 
 func dial(conn AccountConn) (*imapclient.Client, error) {
