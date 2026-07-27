@@ -132,7 +132,18 @@ func (c *Client) Refresh(ctx context.Context, credential Credential) (*Credentia
 		"refresh_token": {credential.RefreshToken},
 		"scope":         {microsoftRefreshScopes},
 	}
-	return c.requestToken(ctx, values, credential.RefreshToken)
+	refreshed, err := c.requestToken(ctx, values, credential.RefreshToken)
+	if err != nil {
+		return nil, err
+	}
+	// Refresh responses generally omit id_token because the refresh request
+	// intentionally uses only the Outlook scope for compatibility with older
+	// grants. Keep the identity established by the original device flow instead
+	// of silently erasing it on the first token refresh.
+	if refreshed.Email == "" {
+		refreshed.Email = credential.Email
+	}
+	return refreshed, nil
 }
 
 // RefreshIfNeeded refreshes tokens that expire within five minutes.
@@ -234,10 +245,14 @@ func emailFromIDToken(idToken string) string {
 	if err := json.Unmarshal(payload, &claims); err != nil {
 		return ""
 	}
-	if email := strings.TrimSpace(claims.Email); email != "" {
-		return email
+	// preferred_username is Microsoft's sign-in identifier and is the value
+	// suitable for XOAUTH2's user= field. The email claim is mutable and may be
+	// a contact address or alias that Outlook IMAP does not accept as the
+	// mailbox login, resulting in "User is authenticated but not connected".
+	if username := strings.TrimSpace(claims.PreferredUsername); username != "" {
+		return username
 	}
-	return strings.TrimSpace(claims.PreferredUsername)
+	return strings.TrimSpace(claims.Email)
 }
 
 func (c *Client) postForm(ctx context.Context, endpoint string, values url.Values, target any) error {
