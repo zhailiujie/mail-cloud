@@ -572,6 +572,10 @@ func (s *Scheduler) storeMessage(accountID int64, fm imapclient.FetchedMessage, 
 	if !fm.ServerTime.IsZero() {
 		st = sql.NullString{String: fm.ServerTime.UTC().Format(time.RFC3339), Valid: true}
 	}
+	attachmentMeta := fm.AttachmentMeta
+	if attachmentMeta == "" {
+		attachmentMeta = `{"known":false,"count":0}`
+	}
 	msg := &storage.Message{
 		AccountID:      accountID,
 		Folder:         fm.Folder,
@@ -587,7 +591,7 @@ func (s *Scheduler) storeMessage(accountID int64, fm imapclient.FetchedMessage, 
 		BodyTruncated:  fm.Truncated,
 		ParseError:     fm.ParseError,
 		HasOTP:         len(otpRows) > 0,
-		AttachmentMeta: "[]",
+		AttachmentMeta: attachmentMeta,
 		ServerTime:     st,
 		ReceivedAt:     storage.Now(),
 		ExpiresAt:      expires,

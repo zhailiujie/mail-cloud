@@ -45,6 +45,7 @@
           <div class="meta-row"><span class="meta-label">时间</span><span class="muted">{{chinaTime .Message.ReceivedAt}}</span></div>
         </div>
       </div>
+      {{if or .HasAttachments .AttachmentsUnknown}}
       <div id="attachmentPanel" class="panel attachment-panel" hidden>
         <div class="attachment-heading">
           <h2>附件</h2>
@@ -58,13 +59,18 @@
           var list = document.getElementById('attachmentList');
           var status = document.getElementById('attachmentStatus');
           var messageID = '{{.Message.ID}}';
+          var attachmentsUnknown = {{if .AttachmentsUnknown}}true{{else}}false{{end}};
           function formatSize(size){
             if (!size || size < 1) return '未知大小';
             if (size < 1024) return size + ' B';
             if (size < 1024 * 1024) return (size / 1024).toFixed(1) + ' KB';
             return (size / 1024 / 1024).toFixed(1) + ' MB';
           }
-          function showError(message){
+          function showError(message, silent){
+            if (silent) {
+              panel.remove();
+              return;
+            }
             panel.hidden = false;
             status.textContent = '';
             list.replaceChildren();
@@ -75,7 +81,7 @@
             retry.type = 'button';
             retry.className = 'secondary sm';
             retry.textContent = '重试';
-            retry.addEventListener('click', load);
+            retry.addEventListener('click', function(){ load(false); });
             list.append(text, retry);
           }
           function render(items){
@@ -108,10 +114,12 @@
               list.appendChild(row);
             });
           }
-          function load(){
-            panel.hidden = false;
-            status.textContent = '正在读取…';
-            list.replaceChildren();
+          function load(silent){
+            if (!silent) {
+              panel.hidden = false;
+              status.textContent = '正在读取…';
+              list.replaceChildren();
+            }
             fetch('/mail/inbox/attachments?id=' + encodeURIComponent(messageID), {headers: {'Accept': 'application/json'}})
               .then(function(response){
                 return response.json().then(function(body){
@@ -120,7 +128,7 @@
                 });
               })
               .then(function(body){ render(body.attachments || []); })
-              .catch(function(error){ showError(error.message || '读取附件失败'); });
+              .catch(function(error){ showError(error.message || '读取附件失败', silent); });
           }
           // Listing attachments requires a live IMAP connection to the mail
           // server (login + select, possibly via proxy), so it only runs on
@@ -133,12 +141,14 @@
             btn.type = 'button';
             btn.className = 'secondary sm';
             btn.textContent = '查看附件';
-            btn.addEventListener('click', load);
+            btn.addEventListener('click', function(){ load(false); });
             list.appendChild(btn);
           }
-          showLoadButton();
+          if (attachmentsUnknown) load(true);
+          else showLoadButton();
         })();
       </script>
+      {{end}}
       {{if .HasHTML}}
       <div class="body-frame-wrap">
         <iframe id="bodyFrame" class="body-frame" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads"

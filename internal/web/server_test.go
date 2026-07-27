@@ -29,3 +29,25 @@ func TestFormatChinaTime(t *testing.T) {
 		})
 	}
 }
+
+func TestAttachmentMetaState(t *testing.T) {
+	tests := []struct {
+		name      string
+		raw       string
+		wantKnown bool
+		wantCount int
+	}{
+		{name: "known none", raw: `{"known":true,"count":0}`, wantKnown: true, wantCount: 0},
+		{name: "known attachments", raw: `{"known":true,"count":2}`, wantKnown: true, wantCount: 2},
+		{name: "legacy unknown", raw: `[]`, wantKnown: false, wantCount: 0},
+		{name: "invalid unknown", raw: `invalid`, wantKnown: false, wantCount: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			known, count := attachmentMetaState(tt.raw)
+			if known != tt.wantKnown || count != tt.wantCount {
+				t.Fatalf("attachmentMetaState(%q) = (%v, %d), want (%v, %d)", tt.raw, known, count, tt.wantKnown, tt.wantCount)
+			}
+		})
+	}
+}

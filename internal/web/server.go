@@ -1254,10 +1254,23 @@ func (s *Server) handleMessageView(w http.ResponseWriter, r *http.Request) {
 		otps = append(otps, storage.OTPCandidate{Value: candidate.Value, Kind: candidate.Kind, Confidence: candidate.Confidence, Rule: candidate.Rule})
 	}
 	msg.OTPs = otps
+	attachmentsKnown, attachmentCount := attachmentMetaState(msg.AttachmentMeta)
 	s.render(w, r, "message.html", pageData{
 		"CSRF": s.csrf(r), "Message": msg, "HasHTML": hasHTML,
+		"HasAttachments": attachmentCount > 0, "AttachmentsUnknown": !attachmentsKnown,
 		"SelectedAccountID": msg.AccountID,
 	})
+}
+
+func attachmentMetaState(raw string) (known bool, count int) {
+	var summary struct {
+		Known bool `json:"known"`
+		Count int  `json:"count"`
+	}
+	if err := json.Unmarshal([]byte(raw), &summary); err != nil || summary.Count < 0 {
+		return false, 0
+	}
+	return summary.Known, summary.Count
 }
 
 // handleMessageRaw serves sanitized HTML inside a sandboxed iframe. Remote

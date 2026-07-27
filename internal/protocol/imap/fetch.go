@@ -49,6 +49,9 @@ type FetchedMessage struct {
 	HTMLBody    string
 	Truncated   bool
 	ParseError  bool
+	// AttachmentMeta is a non-sensitive summary such as
+	// {"known":true,"count":1}; attachment bytes and filenames are not stored.
+	AttachmentMeta string
 }
 
 // FetchResult is the outcome of one short session.
@@ -161,8 +164,9 @@ func FetchNew(conn AccountConn, folder string, uidValidity uint32, lastUID uint3
 	uidSet := imap.UIDSetNum(uids...)
 	rawLimit := bodyMax + 128*1024 // MIME headers/boundaries plus configured body budget
 	fetchOpts := &imap.FetchOptions{
-		Envelope: true,
-		UID:      true,
+		Envelope:      true,
+		UID:           true,
+		BodyStructure: &imap.FetchItemBodyStructure{Extended: true},
 		BodySection: []*imap.FetchItemBodySection{
 			{Peek: true, Partial: &imap.SectionPartial{Offset: 0, Size: int64(rawLimit + 1)}},
 		},
@@ -175,6 +179,11 @@ func FetchNew(conn AccountConn, folder string, uidValidity uint32, lastUID uint3
 
 	for _, msg := range messages {
 		fm := convertMessage(msg, folder, uv, bodyMax)
+		if msg.BodyStructure != nil {
+			fm.AttachmentMeta = fmt.Sprintf(`{"known":true,"count":%d}`, len(attachmentInfos(msg.BodyStructure)))
+		} else {
+			fm.AttachmentMeta = `{"known":false,"count":0}`
+		}
 		for _, sec := range msg.BodySection {
 			if len(sec.Bytes) > rawLimit {
 				fm.Truncated = true
