@@ -30,7 +30,7 @@ func All() []Preset {
 			SMTPHost: "smtp.gmail.com", SMTPPort: 465, SMTPTLSMode: "ssl",
 			AuthType: "app_password", AuthOptions: []string{"app_password"},
 			CredentialLabel: "应用专用密码",
-			CredentialHint:  "Gmail 收信需要开启两步验证并生成应用专用密码，不能填写普通登录密码。",
+			CredentialHint:  "请填写 Google 生成的 16 位应用专用密码；普通登录密码不能用于 Gmail IMAP。",
 			Available:       true, InboxFolder: "INBOX", SpamFolder: "[Gmail]/Spam",
 		},
 		{

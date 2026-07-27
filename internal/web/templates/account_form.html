@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{if .IsNew}}添加{{else}}编辑{{end}}账号 · mail-cloud</title>
   <link rel="icon" href="/mail/static/favicon.ico?v=2" type="image/x-icon">
-  <link rel="stylesheet" href="/mail/static/style.css?v=3">
+  <link rel="stylesheet" href="/mail/static/style.css?v=4">
   <script src="/mail/static/theme.js"></script>
 </head>
 <body>
@@ -73,8 +73,17 @@
             </label>
           </div>
           <p class="field-help" id="credential-hint">选择邮箱类型后显示凭据说明。</p>
+          <div id="gmail-setup" class="provider-prerequisite" role="note" hidden>
+            <strong>添加 Gmail 前请先准备应用专用密码</strong>
+            <ol>
+              <li>个人 Gmail 从 2025 年起默认始终开启 IMAP，不需要另找“启用 IMAP”开关。</li>
+              <li><a href="https://myaccount.google.com/signinoptions/two-step-verification" target="_blank" rel="noopener">开启 Google 两步验证</a>。</li>
+              <li><a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">生成 16 位应用专用密码</a>，然后填写到上方；不能使用 Google 普通登录密码，复制时带有的空格会自动忽略。</li>
+            </ol>
+            <p>如果应用专用密码页面不可用，账号可能属于 Google Workspace、已启用高级保护，或被管理员限制；当前接入方式无法绕过该限制。</p>
+          </div>
           <div id="microsoft-oauth" class="oauth-panel" hidden>
-            <div class="oauth-prerequisite" role="note">
+            <div class="provider-prerequisite" role="note">
               <strong>授权前必须先完成 Outlook 邮箱准备</strong>
               <ol>
                 <li><a href="https://outlook.live.com/mail/" target="_blank" rel="noopener">登录 Outlook 网页版</a>，确认能够正常进入收件箱并完成首次初始化。</li>
@@ -214,6 +223,7 @@
   var proxyMode = document.getElementById('proxy_mode');
   var proxyProfileField = document.getElementById('proxy-profile-field');
   var submitButtons = document.querySelectorAll('button[name="submit_action"]');
+  var gmailPanel = document.getElementById('gmail-setup');
   var oauthPanel = document.getElementById('microsoft-oauth');
   var oauthStart = document.getElementById('oauth-start');
   var oauthIMAPReady = document.getElementById('oauth-imap-ready');
@@ -249,6 +259,8 @@
     credentialLabel.textContent = selected ? option.dataset.credentialLabel : '密码或授权码';
     credentialHint.textContent = selected ? option.dataset.credentialHint : '选择邮箱类型后显示凭据说明。';
     secret.required = isNew && available && auth.value !== 'oauth2';
+    var isGmail = selected && option.value === 'gmail';
+    gmailPanel.hidden = !isGmail;
     var isMicrosoft = selected && (option.value === 'microsoft' || option.value === 'hotmail');
     var oauthSelected = isMicrosoft && auth.value === 'oauth2';
     oauthPanel.hidden = !oauthSelected;

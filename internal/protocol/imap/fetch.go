@@ -217,7 +217,8 @@ func authenticate(c *imapclient.Client, conn AccountConn) error {
 		err := c.Authenticate(&xoauth2Client{email: conn.Email, token: conn.AccessToken})
 		return explainOAuthAuthError(err)
 	}
-	return c.Login(conn.Email, conn.Password).Wait()
+	err := c.Login(conn.Email, conn.Password).Wait()
+	return explainPasswordAuthError(err, conn)
 }
 
 func explainOAuthAuthError(err error) error {
@@ -226,6 +227,18 @@ func explainOAuthAuthError(err error) error {
 	}
 	if strings.Contains(strings.ToLower(err.Error()), "user is authenticated but not connected") {
 		return fmt.Errorf("Microsoft OAuth 已授权，但 Outlook 邮箱无法建立 IMAP 会话；请先登录 Outlook 网页版完成邮箱初始化，并在“设置 → 邮件 → 转发和 IMAP”中开启 IMAP；如果该地址只是另一个 Microsoft 账号的别名，则不能作为独立邮箱添加: %w", err)
+	}
+	return err
+}
+
+func explainPasswordAuthError(err error, conn AccountConn) error {
+	if err == nil {
+		return nil
+	}
+	if strings.EqualFold(conn.Host, "imap.gmail.com") &&
+		(strings.Contains(strings.ToLower(err.Error()), "authenticationfailed") ||
+			strings.Contains(strings.ToLower(err.Error()), "invalid credentials")) {
+		return fmt.Errorf("Gmail 认证失败；个人 Gmail 请先开启 Google 两步验证，并使用 16 位应用专用密码，不能填写普通登录密码；如果无法打开应用专用密码页面，账号可能受 Workspace 管理员或高级保护限制: %w", err)
 	}
 	return err
 }

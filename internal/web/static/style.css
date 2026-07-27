@@ -1097,7 +1097,7 @@ label.check input { width: auto; }
   margin-top: 0.9rem;
 }
 .oauth-panel[hidden] { display: none; }
-.oauth-prerequisite {
+.provider-prerequisite {
   width: 100%;
   padding: 0.85rem 1rem;
   border: 1px solid rgba(245,158,11,.35);
@@ -1107,15 +1107,17 @@ label.check input { width: auto; }
   font-size: 0.82rem;
   line-height: 1.6;
 }
-.oauth-prerequisite > strong {
+.provider-prerequisite > strong {
   display: block;
   margin-bottom: 0.35rem;
   color: #fbbf24;
 }
-.oauth-prerequisite ol {
+.provider-prerequisite ol {
   margin: 0 0 0.65rem 1.1rem;
   padding: 0;
 }
+.provider-prerequisite > p { margin: 0; }
+.provider-prerequisite[hidden] { display: none; }
 .oauth-ready-check {
   align-items: flex-start !important;
   font-weight: 600 !important;

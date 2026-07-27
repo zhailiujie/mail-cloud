@@ -101,8 +101,8 @@ microsoft_client_id = ""
 
 | 邮箱 | 推荐凭据 |
 | --- | --- |
-| Gmail | 开启两步验证后生成应用专用密码 |
-| Outlook / Hotmail | Microsoft OAuth2 或应用密码 |
+| Gmail | 个人 Gmail 默认开启 IMAP；需开启两步验证并生成 16 位应用专用密码 |
+| Outlook / Hotmail | Microsoft OAuth2；授权前先初始化邮箱并开启 IMAP |
 | QQ | 开启 IMAP 后生成客户端授权码 |
 | 163 | 开启 IMAP 后生成客户端授权码 |
 | 通用 IMAP | 邮箱服务商提供的密码或授权码 |
@@ -131,7 +131,7 @@ ok
 
 ## 版本与 Release
 
-项目根目录的 `VERSION` 是发布版本号，例如 `0.3.3`。代码推送到 `master` 后，GitHub Actions 会检查对应的 `v0.3.3` Release：
+项目根目录的 `VERSION` 是发布版本号，例如 `0.3.4`。代码推送到 `master` 后，GitHub Actions 会检查对应的 `v0.3.4` Release：
 
 - Release 不存在：构建并发布 Windows amd64 EXE、Linux amd64 免环境 tar.gz 和 SHA-256 校验文件。
 - Release 已存在：本次推送不重复发布。
@@ -140,8 +140,8 @@ ok
 Linux 包内的 `mail-cloud` 是静态单文件程序，解压后可直接运行：
 
 ```bash
-tar -xzf mail-cloud-0.3.3-linux-amd64.tar.gz
-cd mail-cloud-0.3.3-linux-amd64
+tar -xzf mail-cloud-0.3.4-linux-amd64.tar.gz
+cd mail-cloud-0.3.4-linux-amd64
 ./mail-cloud
 ```
 
